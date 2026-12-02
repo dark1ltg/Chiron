@@ -33,6 +33,7 @@ private slots:
 
     void escape_command();
     void escape_command_data();
+    void escape_tokenize_roundtrip();
 
     void html_to_plain_text();
 
@@ -62,12 +63,17 @@ void test_Utils::tokenize_command_data()
     QTest::newRow("simple") << QString("test a b c") << QStringList({"test","a","b","c"});
     QTest::newRow("quoted 1") << QString("'test cmd' a 'b c' d") << QStringList({"test cmd","a","b c","d"});
     QTest::newRow("quoted 2") << QString("\"test cmd\" a \"b c\" d") << QStringList({"test cmd","a","b c","d"});
-    QTest::newRow("quoted 3") << QString("\"test cmd\"\"a b\"'c'") << QStringList({"test cmd","a b", "c"});
+    QTest::newRow("adjacent quotes") << QString("\"test cmd\"\"a b\"'c'") << QStringList({"test cmda bc"});
     QTest::newRow("missing quote pair 1") << QString("test 'cmd") << QStringList({"test", "cmd"});
     QTest::newRow("missing quote pair 2") << QString("test \"cmd") << QStringList({"test", "cmd"});
     QTest::newRow("missing quote pair with spaces") << QString("test 'cmd arg") << QStringList({"test", "cmd arg"});
-    QTest::newRow("in-string quotes") << QString("test'cmd\" a'b  c' d") << QStringList({"test'cmd\"","a'b","c'","d"});
-    QTest::newRow("whitespaces") << QString("  ' test cmd\t'  a\t \"b  c \"  d ") << QStringList({"test cmd","a","b  c","d"});
+    QTest::newRow("mid-token double quote") << QString("--user-data-dir=\"/path with spaces/cfg\" --no-gui")
+                                            << QStringList({"--user-data-dir=/path with spaces/cfg", "--no-gui"});
+    QTest::newRow("mid-token single quote") << QString("FOO='bar baz' --flag='a b'")
+                                            << QStringList({"FOO=bar baz", "--flag=a b"});
+    QTest::newRow("preserved spaces inside quotes") << QString("  ' test cmd\t'  a\t \"b  c \"  d ")
+                                                    << QStringList({" test cmd\t","a","b  c ","d"});
+    QTest::newRow("empty quoted arg") << QString("cmd '' \"\"") << QStringList({"cmd", "", ""});
     QTest::newRow("issue962") << QString("cmd \"param='something with spaces'\"") << QStringList({"cmd", "param='something with spaces'"});
 }
 
@@ -89,8 +95,25 @@ void test_Utils::escape_command_data()
     QTest::newRow("spaces") << "test a b" << "'test a b'";
     QTest::newRow("tab") << "test\ta" << "'test\ta'";
     QTest::newRow("single quote") << "test's cmd" << "\"test's cmd\"";
+    QTest::newRow("single quote no space") << "/games/O'Brien/start.sh" << "\"/games/O'Brien/start.sh\"";
     QTest::newRow("double quote") << "test \"my\" cmd" << "'test \"my\" cmd'";
-    QTest::newRow("mixed") << "test's \"my\" cmd" << "test's \"my\" cmd"; // no change
+    QTest::newRow("mixed") << "test's \"my\" cmd" << "'test'\"'\"'s \"my\" cmd'";
+}
+
+void test_Utils::escape_tokenize_roundtrip()
+{
+    const QStringList args {
+        QStringLiteral("/opt/My Games/O'Brien's \"Deluxe\"/start.sh"),
+        QStringLiteral("--user-data-dir=/home/my user/.config/Dark1HGL"),
+        QStringLiteral(" leading and trailing "),
+        QStringLiteral("C:\\Program Files\\O'Brien \"Deluxe\"\\game.exe"),
+    };
+
+    QStringList escaped;
+    for (const QString& arg : args)
+        escaped.append(utils::escape_command(arg));
+
+    QCOMPARE(utils::tokenize_command(escaped.join(QLatin1Char(' '))), args);
 }
 
 void test_Utils::html_to_plain_text()

@@ -17,69 +17,52 @@
 
 #include "CommandTokenizer.h"
 
-#include <QRegularExpression>
 #include <QStringBuilder>
 #include <algorithm>
-#include <functional>
-
-
-namespace {
-int str_next_matching(const QString& str, const int from, const std::function<bool(const QChar)>& pred)
-{
-    for (int off = from; off < str.length(); off++) {
-        if (pred(str.at(off)))
-            return off;
-    }
-    return -1;
-}
-bool char_is_singlequote(const QChar c) {
-    return c == QChar('\'');
-}
-bool char_is_doublequote(const QChar c) {
-    return c == QChar('"');
-}
-bool char_is_nonspace(const QChar c) {
-    return !c.isSpace();
-}
-bool char_is_space(const QChar c) {
-    return c.isSpace();
-}
-} // namespace
 
 
 namespace utils {
 QStringList tokenize_command(const QString& str)
 {
     QStringList results;
-    int o_start = 0;
-    int o_end = 0;
+    QString current;
+    bool in_token = false;
+    QChar quote_char;
 
-    while (o_start < str.length()) {
-        o_start = str_next_matching(str, o_start, char_is_nonspace);
-        if (o_start < 0)
-            break;
+    for (int i = 0; i < str.length(); ++i) {
+        const QChar ch = str.at(i);
 
-        const QChar ch = str.at(o_start);
-        if (char_is_singlequote(ch)) {
-            o_end = str_next_matching(str, o_start + 1, char_is_singlequote) + 1;
-        } else if (char_is_doublequote(ch)) {
-            o_end = str_next_matching(str, o_start + 1, char_is_doublequote) + 1;
-        } else {
-            o_end = str_next_matching(str, o_start + 1, char_is_space);
+        if (!quote_char.isNull()) {
+            if (ch == quote_char) {
+                quote_char = QChar();
+            } else {
+                current.append(ch);
+            }
+            continue;
         }
 
-        if (o_end <= o_start)
-            o_end = str.length();
+        if (ch.isSpace()) {
+            if (in_token) {
+                results.append(std::move(current));
+                current.clear();
+                in_token = false;
+            }
+            continue;
+        }
 
-        const int len = o_end - o_start;
-        const bool starts_with_quote = len > 1 && (char_is_singlequote(ch) || char_is_doublequote(ch));
-        const bool fully_quoted = starts_with_quote && (ch == str.at(o_end - 1));
-        const int mid_from = starts_with_quote ? o_start + 1 : o_start;
-        const int mid_len = fully_quoted ? len - 2 : (starts_with_quote ? len - 1 : len);
-        results.append(str.midRef(mid_from, mid_len).trimmed().toString());
+        if (ch == QChar('\'') || ch == QChar('"')) {
+            quote_char = ch;
+            in_token = true;
+            continue;
+        }
 
-        o_start = o_end;
+        current.append(ch);
+        in_token = true;
     }
+
+    if (in_token)
+        results.append(std::move(current));
+
     return results;
 }
 
@@ -88,10 +71,10 @@ QString escape_command(const QString& str)
     constexpr QChar SINGLE_QUOTE = '\'';
     constexpr QChar DOUBLE_QUOTE = '"';
 
-    const bool has_whitespace = std::any_of(str.cbegin(), str.cend(), [](const QChar c) {
-        return c.isSpace();
+    const bool needs_quoting = std::any_of(str.cbegin(), str.cend(), [](const QChar c) {
+        return c.isSpace() || c == SINGLE_QUOTE || c == DOUBLE_QUOTE;
     });
-    if (!has_whitespace)
+    if (!needs_quoting)
         return str;
 
     if (!str.contains(SINGLE_QUOTE))
@@ -100,7 +83,18 @@ QString escape_command(const QString& str)
     if (!str.contains(DOUBLE_QUOTE))
         return DOUBLE_QUOTE % str % DOUBLE_QUOTE;
 
-    // Hope for the best...
-    return str;
+    // Contains both single and double quotes: use POSIX single-quote concatenation
+    // ('...' with embedded ' emitted as '"'"') so no backslash escaping is needed.
+    QString out;
+    out.reserve(str.length() + 8);
+    out.append(SINGLE_QUOTE);
+    for (const QChar c : str) {
+        if (c == SINGLE_QUOTE)
+            out.append(QLatin1String("'\"'\"'"));
+        else
+            out.append(c);
+    }
+    out.append(SINGLE_QUOTE);
+    return out;
 }
 } // namespace utils
