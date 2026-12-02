@@ -56,6 +56,7 @@ public:
 
     CollectionListModel* collections() const { return m_collections; }
     GameListModel* allGames() const { return m_all_games; }
+    bool isGameRunning() const { return m_game_running; }
 
 signals:
     // loading
@@ -96,6 +97,7 @@ private slots:
 private:
     // game launching
     QPointer<model::GameFile> m_launch_game_file;
+    bool m_game_running = false;
 
     // used to trigger re-rendering of texts on locale change
     QString emptyString() const { return QString(); }

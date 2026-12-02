@@ -58,6 +58,7 @@ private:
     QObject* const m_api_public;
     QObject* const m_api_private;
     QQmlApplicationEngine* m_engine;
+    QQmlApplicationEngine* m_tearing_down_engine = nullptr;
     QTimer* const m_focus_timer;
     std::unique_ptr<QQmlNetworkAccessManagerFactory> m_nam_factory;
     bool m_tearing_down = false;

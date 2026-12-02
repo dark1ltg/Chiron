@@ -50,10 +50,10 @@ bool send_apple_event(AEEventID apple_event_id)
     error = AESendMessage(&apple_event, &event_reply,
                           kAENoReply, kAEDefaultTimeout);
     AEDisposeDesc(&apple_event);
+    AEDisposeDesc(&event_reply);
     if (error != noErr)
         return false;
 
-    AEDisposeDesc(&event_reply);
     return true;
 }
 

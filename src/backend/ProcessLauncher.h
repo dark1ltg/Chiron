@@ -78,7 +78,7 @@ private:
     QString m_heroic_fatal_error;
     bool m_heroic_abort_triggered = false;
 
-    void drainHeroicOutput();
+    void drainHeroicOutput(bool flush_remaining = false);
     void abortStuckHeroicProcess();
 #endif
 

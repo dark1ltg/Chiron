@@ -24,6 +24,7 @@
 #include "ScriptRunner.h"
 #include "Paths.h"
 #include "platform/PowerCommands.h"
+#include "platform/TerminalKbd.h"
 #include "types/AppCloseType.h"
 
 // For type registration
@@ -130,8 +131,8 @@ void on_app_close(AppCloseType type)
         default: break;
     }
 
+    TerminalKbd::enable();
     Log::info(LOGMSG("Closing Pegasus, goodbye!"));
-    Log::close();
 
     QCoreApplication::quit();
     switch (type) {
@@ -143,6 +144,8 @@ void on_app_close(AppCloseType type)
             break;
         default: break;
     }
+
+    Log::close();
 }
 } // namespace
 
@@ -222,6 +225,8 @@ Backend::Backend(const CliArgs& args)
 
     QObject::connect(m_frontend, &FrontendLayer::teardownComplete,
                      m_launcher, &ProcessLauncher::onTeardownComplete);
+    QObject::connect(m_frontend, &FrontendLayer::rebuildComplete,
+                     [this](){ flushPendingRuntimeError(); });
 
     // when the game ends, the Launcher wakes up the Api and the Frontend
     QObject::connect(m_launcher, &ProcessLauncher::processFinished,
@@ -274,6 +279,11 @@ void Backend::start()
 
 void Backend::onScanRequested(const bool force_refresh)
 {
+    if (m_api_public->isGameRunning()) {
+        Log::warning(LOGMSG("A game is currently running, ignoring the reload request"));
+        return;
+    }
+
     // the running scan owns the result vectors and the provider state
     if (m_providerman->isRunning()) {
         Log::warning(LOGMSG("A game list scan is already in progress, ignoring the reload request"));
@@ -341,20 +351,27 @@ void Backend::onProcessFinished()
 {
     m_hide_timer->stop();
 
-    if (m_frontend->isLoaded())
+    if (m_frontend->isLoaded()) {
         m_frontend->bringToFront();
-    else
+        flushPendingRuntimeError();
+    }
+    else {
         m_frontend->rebuild(/*restore_focus=*/true);
-
-    if (!m_pending_runtime_error.isEmpty()) {
-        const QString err = m_pending_runtime_error;
-        m_pending_runtime_error.clear();
-        QTimer::singleShot(0, m_api_public, [api = m_api_public, err]() {
-            api->onGameRuntimeError(err);
-        });
     }
 
     m_api_private->gamepad().start(m_args);
+}
+
+void Backend::flushPendingRuntimeError()
+{
+    if (m_pending_runtime_error.isEmpty() || !m_frontend->isLoaded())
+        return;
+
+    const QString err = m_pending_runtime_error;
+    m_pending_runtime_error.clear();
+    QTimer::singleShot(0, m_api_public, [api = m_api_public, err]() {
+        api->onGameRuntimeError(err);
+    });
 }
 
 } // namespace backend

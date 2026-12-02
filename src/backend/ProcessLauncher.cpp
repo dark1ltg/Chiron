@@ -59,7 +59,7 @@ static constexpr auto SEPARATOR = "----------------------------------------";
 void replace_env_vars(QString& param)
 {
     const auto env = QProcessEnvironment::systemEnvironment();
-    const QRegularExpression rx_env(QStringLiteral("{env.([^}]+)}"));
+    const QRegularExpression rx_env(QStringLiteral("\\{env\\.([^}]+)\\}"));
 
     auto match = rx_env.match(param);
     while (match.hasMatch()) {
@@ -118,10 +118,9 @@ QString processerror_to_string(QProcess::ProcessError error)
         case QProcess::Timedout:
             return LOGMSG("The command `%1` did not start in a reasonable amount of time");
         case QProcess::ReadError:
+            return LOGMSG("Could not read output from the external program `%1`");
         case QProcess::WriteError:
-            // We don't communicate with the launched process at the moment
-            Q_UNREACHABLE();
-            break;
+            return LOGMSG("Could not send input to the external program `%1`");
         default:
             return LOGMSG("Running the command `%1` failed due to an unknown error");
     }
@@ -688,7 +687,7 @@ void ProcessLauncher::onLaunchRequested(const model::GameFile* q_gamefile)
 void ProcessLauncher::runProcess(const QString& command, const QStringList& args, const QString& workdir)
 {
     Log::info(LOGMSG("Executing command: [`%1`]").arg(serialize_command(command, args)));
-    Log::info(LOGMSG("Working directory: `%3`").arg(::pretty_path(workdir)));
+    Log::info(LOGMSG("Working directory: `%1`").arg(::pretty_path(workdir)));
 
 #ifndef Q_OS_ANDROID
     Q_ASSERT(!m_process);
@@ -753,20 +752,30 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
 }
 
 #ifdef Q_OS_LINUX
-void ProcessLauncher::drainHeroicOutput()
+void ProcessLauncher::drainHeroicOutput(const bool flush_remaining)
 {
     if (!m_process)
         return;
 
     const QByteArray chunk = m_process->readAllStandardOutput();
-    if (chunk.isEmpty())
-        return;
-
-    std::fwrite(chunk.constData(), 1, static_cast<size_t>(chunk.size()), stderr);
-    std::fflush(stderr);
+    if (!chunk.isEmpty()) {
+        std::fwrite(chunk.constData(), 1, static_cast<size_t>(chunk.size()), stderr);
+        std::fflush(stderr);
+        m_heroic_stdout_buf += QString::fromLocal8Bit(chunk);
+    }
 
     constexpr int MAX_STDOUT_BUF_LEN = 16 * 1024;
-    m_heroic_stdout_buf += QString::fromLocal8Bit(chunk);
+    const auto inspect_line = [this](const QString& line) {
+        if (!m_heroic_fatal_error.isEmpty())
+            return;
+        const QString err = helpers::detect_heroic_fatal_launch_error(line);
+        if (!err.isEmpty()) {
+            m_heroic_fatal_error = err;
+            Log::warning(LOGMSG("Heroic/Dark1HGL reported a fatal pre-launch error: %1").arg(err));
+            if (!m_waiting_after_teardown)
+                QTimer::singleShot(1500, this, &ProcessLauncher::onHeroicFatalGraceTimeout);
+        }
+    };
     const auto next_line_break = [](const QString& buf) {
         const int nl = buf.indexOf(QChar('\n'));
         const int cr = buf.indexOf(QChar('\r'));
@@ -780,15 +789,11 @@ void ProcessLauncher::drainHeroicOutput()
     while ((brk = next_line_break(m_heroic_stdout_buf)) >= 0) {
         const QString line = m_heroic_stdout_buf.left(brk);
         m_heroic_stdout_buf.remove(0, brk + 1);
-        if (m_heroic_fatal_error.isEmpty()) {
-            const QString err = helpers::detect_heroic_fatal_launch_error(line);
-            if (!err.isEmpty()) {
-                m_heroic_fatal_error = err;
-                Log::warning(LOGMSG("Heroic/Dark1HGL reported a fatal pre-launch error: %1").arg(err));
-                if (!m_waiting_after_teardown)
-                    QTimer::singleShot(1500, this, &ProcessLauncher::onHeroicFatalGraceTimeout);
-            }
-        }
+        inspect_line(line);
+    }
+    if (flush_remaining && !m_heroic_stdout_buf.isEmpty()) {
+        inspect_line(m_heroic_stdout_buf);
+        m_heroic_stdout_buf.clear();
     }
     if (m_heroic_stdout_buf.length() > MAX_STDOUT_BUF_LEN)
         m_heroic_stdout_buf.remove(0, m_heroic_stdout_buf.length() - MAX_STDOUT_BUF_LEN);
@@ -850,7 +855,7 @@ void ProcessLauncher::onTeardownComplete()
             }
         }
         if (m_process) {
-            drainHeroicOutput();
+            drainHeroicOutput(/*flush_remaining=*/true);
             m_process->waitForFinished(1000);
         }
     }
@@ -861,6 +866,8 @@ void ProcessLauncher::onTeardownComplete()
     m_process->waitForFinished(-1);
 #endif
     m_waiting_after_teardown = false;
+#else
+    afterRun();
 #endif
     emit processFinished();
 }
@@ -918,14 +925,23 @@ void ProcessLauncher::onProcessFinished(int exitcode, QProcess::ExitStatus exits
     }
 
 #ifdef Q_OS_LINUX
+    QString unreported_heroic_error;
     if (m_heroic_launch.is_heroic_launch) {
-        if (m_heroic_launch.is_no_gui)
-            drainHeroicOutput();
+        if (m_heroic_launch.is_no_gui) {
+            drainHeroicOutput(/*flush_remaining=*/true);
+            if (!m_heroic_fatal_error.isEmpty() && !m_heroic_abort_triggered)
+                unreported_heroic_error = m_heroic_fatal_error;
+        }
         close_heroic_instances(m_heroic_launch, QStringLiteral("after game exit"));
     }
 #endif
 
     afterRun();
+
+#ifdef Q_OS_LINUX
+    if (!unreported_heroic_error.isEmpty())
+        emit processRuntimeError(unreported_heroic_error);
+#endif
 
     // if the frontend was kept alive, nobody else will report the finish
     if (!m_waiting_after_teardown)

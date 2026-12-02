@@ -63,7 +63,16 @@ FrontendLayer::FrontendLayer(QObject* const api_public, QObject* const api_priva
 FrontendLayer::~FrontendLayer()
 {
     m_focus_timer->stop();
-    // Ensure the QML engine is destroyed before m_nam_factory.
+    // Ensure all QML engines (including one awaiting DeferredDelete) are
+    // destroyed before m_nam_factory.
+    if (m_tearing_down_engine) {
+        QQmlApplicationEngine* const engine = m_tearing_down_engine;
+        m_tearing_down_engine = nullptr;
+        m_tearing_down = false;
+        m_pending_rebuild = false;
+        engine->disconnect(this);
+        delete engine;
+    }
     if (m_engine) {
         delete m_engine;
         m_engine = nullptr;
@@ -120,8 +129,11 @@ void FrontendLayer::teardown()
 
     QQmlApplicationEngine* const old_engine = m_engine;
     m_engine = nullptr;
+    m_tearing_down_engine = old_engine;
 
-    connect(old_engine, &QQmlApplicationEngine::destroyed, this, [this]() {
+    connect(old_engine, &QQmlApplicationEngine::destroyed, this, [this, old_engine]() {
+        if (m_tearing_down_engine == old_engine)
+            m_tearing_down_engine = nullptr;
         m_tearing_down = false;
         if (m_pending_rebuild) {
             const bool restore = m_pending_restore_focus;
@@ -161,6 +173,7 @@ void FrontendLayer::bringToFront()
 
 void FrontendLayer::clearCache()
 {
-    Q_ASSERT(m_engine);
+    if (!m_engine)
+        return;
     m_engine->clearComponentCache();
 }

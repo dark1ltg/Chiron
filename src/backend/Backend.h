@@ -61,6 +61,7 @@ private:
     void onProcessLaunched();
     void onProcessRuntimeError(const QString& msg);
     void onProcessFinished();
+    void flushPendingRuntimeError();
 };
 
 } // namespace backend

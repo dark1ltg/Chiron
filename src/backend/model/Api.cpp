@@ -90,10 +90,15 @@ void ApiObject::onGameFileSelectorRequested()
 
 void ApiObject::onGameFileLaunchRequested()
 {
-    if (m_launch_game_file)
+    if (m_game_running)
         return;
 
-    m_launch_game_file = static_cast<model::GameFile*>(QObject::sender());
+    auto* const gamefile = qobject_cast<model::GameFile*>(QObject::sender());
+    if (!gamefile)
+        return;
+
+    m_game_running = true;
+    m_launch_game_file = gamefile;
     emit launchGameFile(m_launch_game_file);
 }
 
@@ -106,6 +111,7 @@ void ApiObject::onGameLaunchOk()
 
 void ApiObject::onGameLaunchError(QString msg)
 {
+    m_game_running = false;
     m_launch_game_file = nullptr;
     emit eventLaunchError(msg);
 }
@@ -119,6 +125,7 @@ void ApiObject::onGameProcessFinished()
 {
     if (m_launch_game_file)
         emit gameFileFinished(m_launch_game_file);
+    m_game_running = false;
     m_launch_game_file = nullptr;
 }
 

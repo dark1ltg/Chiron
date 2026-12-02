@@ -34,15 +34,24 @@ QStringList query_string_array(const char* const method)
 
     QAndroidJniEnvironment jni_env;
     const auto jni_path_arr_raw = QAndroidJniObject::callStaticObjectMethod(android::jni_classname(), method, JNI_SIGNATURE);
+    if (jni_env->ExceptionCheck()) {
+        jni_env->ExceptionClear();
+        return {};
+    }
+    if (!jni_path_arr_raw.isValid())
+        return {};
     const auto jni_path_arr = jni_path_arr_raw.object<jobjectArray>();
+    if (!jni_path_arr)
+        return {};
     const jsize path_count = jni_env->GetArrayLength(jni_path_arr);
 
     QStringList out;
     out.reserve(path_count);
 
     for (jsize i = 0; i < path_count; i++) {
-        const auto jni_path_raw = QAndroidJniObject(jni_env->GetObjectArrayElement(jni_path_arr, i));
-        out.append(jni_path_raw.toString());  // TODO: Qt 6 emplace_back
+        const auto jni_path_raw = QAndroidJniObject::fromLocalRef(jni_env->GetObjectArrayElement(jni_path_arr, i));
+        if (jni_path_raw.isValid())
+            out.append(jni_path_raw.toString());  // TODO: Qt 6 emplace_back
     }
 
     return out;
@@ -82,7 +91,7 @@ void request_saf_permission(const std::function<void()>& cb_success)
 {
     constexpr int REQ_OPEN_DOCUMENT_TREE = 0x1;
 
-    const auto activity_cb = [&cb_success](int requestCode, int resultCode, const QAndroidJniObject& data) {
+    const auto activity_cb = [cb_success](int requestCode, int resultCode, const QAndroidJniObject& data) {
         const jint RESULT_OK = QAndroidJniObject::getStaticField<jint>("android/app/Activity", "RESULT_OK");
         if (requestCode != REQ_OPEN_DOCUMENT_TREE || resultCode != RESULT_OK || !data.isValid())
             return;
@@ -95,7 +104,8 @@ void request_saf_permission(const std::function<void()>& cb_success)
         static constexpr auto REMEMBER_SIGN = "(Landroid/net/Uri;)V";
         QAndroidJniObject::callStaticMethod<void>(jni_classname(), REMEMBER_FN, REMEMBER_SIGN, uri.object());
 
-        cb_success();
+        if (cb_success)
+            cb_success();
     };
 
     QAndroidIntent intent(QStringLiteral("android.intent.action.OPEN_DOCUMENT_TREE"));
@@ -141,18 +151,37 @@ QString run_am_call(const QStringList& args)
 {
     QAndroidJniEnvironment jni_env;
 
+    jclass str_cls = jni_env->FindClass("java/lang/String");
+    if (!str_cls) {
+        if (jni_env->ExceptionCheck())
+            jni_env->ExceptionClear();
+        return QStringLiteral("Failed to resolve java.lang.String");
+    }
+
+    jobjectArray jni_arr = jni_env->NewObjectArray(args.size(), str_cls, nullptr);
+    jni_env->DeleteLocalRef(str_cls);
+    if (!jni_arr) {
+        if (jni_env->ExceptionCheck())
+            jni_env->ExceptionClear();
+        return QStringLiteral("Failed to allocate JNI argument array");
+    }
+
     std::vector<QAndroidJniObject> str_objs;
     str_objs.reserve(args.length());
     for (const QString& arg : args)
         str_objs.emplace_back(QAndroidJniObject::fromString(arg));
 
-    jobjectArray jni_arr = jni_env->NewObjectArray(args.size(), jni_env->FindClass("java/lang/String"), nullptr);
     for (size_t i = 0; i < str_objs.size(); i++)
         jni_env->SetObjectArrayElement(jni_arr, i, str_objs.at(i).object<jstring>());
 
     static constexpr auto JNI_METHOD = "launchAmCommand";
     static constexpr auto JNI_SIGNATURE = "([Ljava/lang/String;)Ljava/lang/String;";
     const auto result_obj = QAndroidJniObject::callStaticObjectMethod(jni_classname(), JNI_METHOD, JNI_SIGNATURE, jni_arr);
+    jni_env->DeleteLocalRef(jni_arr);
+    if (jni_env->ExceptionCheck()) {
+        jni_env->ExceptionClear();
+        return QStringLiteral("JNI exception while running launchAmCommand");
+    }
     return result_obj.toString();
 }
 
@@ -160,18 +189,38 @@ int run_script(const QStringList& args)
 {
     QAndroidJniEnvironment jni_env;
 
+    jclass str_cls = jni_env->FindClass("java/lang/String");
+    if (!str_cls) {
+        if (jni_env->ExceptionCheck())
+            jni_env->ExceptionClear();
+        return -1;
+    }
+
+    jobjectArray jni_arr = jni_env->NewObjectArray(args.size(), str_cls, nullptr);
+    jni_env->DeleteLocalRef(str_cls);
+    if (!jni_arr) {
+        if (jni_env->ExceptionCheck())
+            jni_env->ExceptionClear();
+        return -1;
+    }
+
     std::vector<QAndroidJniObject> str_objs;
     str_objs.reserve(args.length());
     for (const QString& arg : args)
         str_objs.emplace_back(QAndroidJniObject::fromString(arg));
 
-    jobjectArray jni_arr = jni_env->NewObjectArray(args.size(), jni_env->FindClass("java/lang/String"), nullptr);
     for (size_t i = 0; i < str_objs.size(); i++)
         jni_env->SetObjectArrayElement(jni_arr, i, str_objs.at(i).object<jstring>());
 
     static constexpr auto JNI_METHOD = "runScript";
     static constexpr auto JNI_SIGNATURE = "([Ljava/lang/String;)I";
-    return QAndroidJniObject::callStaticMethod<jint>(jni_classname(), JNI_METHOD, JNI_SIGNATURE, jni_arr);
+    const int rc = QAndroidJniObject::callStaticMethod<jint>(jni_classname(), JNI_METHOD, JNI_SIGNATURE, jni_arr);
+    jni_env->DeleteLocalRef(jni_arr);
+    if (jni_env->ExceptionCheck()) {
+        jni_env->ExceptionClear();
+        return -1;
+    }
+    return rc;
 }
 
 QString to_content_uri(const QString& path)
@@ -211,7 +260,9 @@ QString to_document_uri(const QString& path)
         if (most_specific_root == primary_storage_path())
             return QStringLiteral("primary:");
 
-        QVector<QStringRef> parts = most_specific_root.splitRef(QChar('/'));
+        const QVector<QStringRef> parts = most_specific_root.splitRef(QChar('/'), Qt::SkipEmptyParts);
+        if (parts.isEmpty())
+            return QStringLiteral("primary:");
         return parts.last().toString() + QChar(':');
     }();
     const QString rel_dir = prefix + storage_root.relativeFilePath(abs_dir);

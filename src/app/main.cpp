@@ -150,6 +150,7 @@ backend::CliArgs handle_cli_args(QGuiApplication& app)
         CMDMSG("Alias for:\n"
                "--disable-menu-reboot\n"
                "--disable-menu-shutdown\n"
+               "--disable-menu-suspend\n"
                "--disable-menu-appclose\n"
                "--disable-menu-settings"));
 

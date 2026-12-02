@@ -25,7 +25,7 @@ AndroidAppIconProvider::AndroidAppIconProvider()
     : QQuickImageProvider(QQuickImageProvider::Pixmap)
 {}
 
-QPixmap AndroidAppIconProvider::requestPixmap(const QString& id, QSize*, const QSize&)
+QPixmap AndroidAppIconProvider::requestPixmap(const QString& id, QSize* size, const QSize&)
 {
     static constexpr auto JNI_CLASS = "org/pegasus_frontend/android/MainActivity";
     static constexpr auto APPICON_METHOD = "appIcon";
@@ -37,6 +37,10 @@ QPixmap AndroidAppIconProvider::requestPixmap(const QString& id, QSize*, const Q
     const auto jni_iconbytes_raw = QAndroidJniObject::callStaticObjectMethod(JNI_CLASS,
                                                                              APPICON_METHOD, APPICON_SIGNATURE,
                                                                              jni_packagename.object<jstring>());
+    if (jni_env->ExceptionCheck()) {
+        jni_env->ExceptionClear();
+        return QPixmap();
+    }
     const auto jni_iconbytes_arr = jni_iconbytes_raw.object<jbyteArray>();
     if (!jni_iconbytes_arr)
         return QPixmap();
@@ -51,5 +55,7 @@ QPixmap AndroidAppIconProvider::requestPixmap(const QString& id, QSize*, const Q
 
     QImage image(QImage::fromData(reinterpret_cast<const uchar*>(jni_iconbytes_p), jni_iconbytes_len, APPICON_FMT));
     jni_env->ReleaseByteArrayElements(jni_iconbytes_arr, jni_iconbytes_p, JNI_ABORT);
+    if (size)
+        *size = image.size();
     return QPixmap::fromImage(std::move(image));
 }

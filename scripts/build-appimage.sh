@@ -41,8 +41,10 @@ fetch_tooling() {
     log "Reusing ${QT_PREFIX}"
   fi
 
-  if [[ ! -d "${QT_PREFIX}/include/QtGui" ]] && [[ -f /opt/apng_patched_headers.tar.xz || true ]]; then
-    if curl -fL "${TOOLS_URL}/apng_patched_headers.tar.xz" -o /tmp/apng_patched_headers.tar.xz; then
+  if [[ ! -d "${QT_PREFIX}/include/QtGui" ]]; then
+    if [[ -f /opt/apng_patched_headers.tar.xz ]]; then
+      sudo tar xJf /opt/apng_patched_headers.tar.xz -C "${QT_PREFIX}/include/" || true
+    elif curl -fL "${TOOLS_URL}/apng_patched_headers.tar.xz" -o /tmp/apng_patched_headers.tar.xz; then
       sudo tar xJf /tmp/apng_patched_headers.tar.xz -C "${QT_PREFIX}/include/" || true
     fi
   fi
@@ -135,16 +137,20 @@ resolve_version() {
     tr -d '[:space:]' < "$ROOT/VERSION"
     return
   fi
-  tag="$(git -C "$ROOT" describe --tags --match 'v*' --match 'chiron-*' --abbrev=0 2>/dev/null || true)"
-  if [[ -n "$tag" ]]; then
-    local short cleaned
-    short="$(git -C "$ROOT" rev-parse --short HEAD)"
-    cleaned="${tag#v}"
-    cleaned="${cleaned#chiron-}"
-    printf '%s-%s\n' "$cleaned" "$short"
+  if [[ -e "$ROOT/.git" ]] && command -v git >/dev/null 2>&1; then
+    tag="$(git -C "$ROOT" describe --tags --match 'v*' --match 'chiron-*' --abbrev=0 2>/dev/null || true)"
+    if [[ -n "$tag" ]]; then
+      local short cleaned
+      short="$(git -C "$ROOT" rev-parse --short HEAD)"
+      cleaned="${tag#v}"
+      cleaned="${cleaned#chiron-}"
+      printf '%s-%s\n' "$cleaned" "$short"
+      return
+    fi
+    printf '0.2.0-%s\n' "$(git -C "$ROOT" rev-parse --short HEAD)"
     return
   fi
-  printf '0.2.0-%s\n' "$(git -C "$ROOT" rev-parse --short HEAD)"
+  printf '0.2.0\n'
 }
 
 package_appimage() {
@@ -190,7 +196,9 @@ package_appimage() {
 }
 
 main() {
-  git -C "$ROOT" submodule update --init --recursive
+  if [[ -e "$ROOT/.git" ]] && command -v git >/dev/null 2>&1; then
+    git -C "$ROOT" submodule update --init --recursive
+  fi
   fetch_tooling
   configure_and_build
   fix_desktop_for_appimage
