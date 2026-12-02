@@ -60,6 +60,7 @@ public:
     model::GameFile* gamefile_by_uri(const QString&) const;
     model::GameFile* game_add_filepath(model::Game&, QString);
     model::GameFile* game_add_uri(model::Game&, QString);
+    void game_add_filepath_alias(model::GameFile&, QString);
 
     const QStringList& root_game_dirs() const { return m_root_game_dirs; }
     const QStringList& pegasus_game_dirs() const { return m_pegasus_game_dirs; }

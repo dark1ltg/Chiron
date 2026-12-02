@@ -44,15 +44,24 @@ private slots:
 #ifdef Q_OS_LINUX
     void native_gog_fingerprint_invalidates_on_change();
     void gog_five_line_gameinfo_id_parsed();
+    void gog_native_without_gameinfo_prefers_base_goggame_info();
+    void gog_tilde_directory_expansion();
+    void heroic_gog_uri_favorites_migration_and_native_dedupe();
+    void heroic_cache_fingerprint_tracks_mount_and_path_helper();
 #endif
     void steam_manifest_parsing_and_stateflags();
     void steam_metadata_cache_html_mp4_and_negative();
     void gog_metadata_cache_partial_and_html();
+
+private:
+    QTemporaryDir m_test_home;
 };
 
 
 void test_GameDataCache::initTestCase()
 {
+    QVERIFY(m_test_home.isValid());
+    qputenv("PEGASUS_HOME", m_test_home.path().toUtf8());
     QStandardPaths::setTestModeEnabled(true);
     GameDataCache::clear();
 }
@@ -247,6 +256,327 @@ void test_GameDataCache::gog_five_line_gameinfo_id_parsed()
     const auto it = found.find(QStringLiteral("1207664643"));
     QVERIFY(it != found.cend());
     QCOMPARE(it->second->title(), QStringLiteral("The Witcher 3"));
+}
+
+namespace {
+struct ScopedEnvVar {
+    QByteArray key;
+    bool had_value = false;
+    QByteArray old_value;
+
+    ScopedEnvVar(const char* name, const QString& new_value)
+        : key(name)
+        , had_value(qEnvironmentVariableIsSet(name))
+        , old_value(qgetenv(name))
+    {
+        qputenv(key.constData(), new_value.toUtf8());
+    }
+
+    ~ScopedEnvVar()
+    {
+        if (had_value)
+            qputenv(key.constData(), old_value);
+        else
+            qunsetenv(key.constData());
+    }
+};
+
+void write_executable_script(const QString& path)
+{
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+    f.write("#!/bin/sh\nexit 0\n");
+    f.close();
+    QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+}
+} // namespace
+
+void test_GameDataCache::gog_native_without_gameinfo_prefers_base_goggame_info()
+{
+    QTemporaryDir gog_root;
+    QVERIFY(gog_root.isValid());
+
+    const QString game_dir = QDir(gog_root.path()).filePath(QStringLiteral("MyNativeGame"));
+    QVERIFY(QDir().mkpath(game_dir));
+    write_executable_script(QDir(game_dir).filePath(QStringLiteral("start.sh")));
+
+    // DLC .info sorts alphabetically BEFORE base game .info
+    {
+        QFile dlc_info(QDir(game_dir).filePath(QStringLiteral("goggame-100001.info")));
+        QVERIFY(dlc_info.open(QIODevice::WriteOnly | QIODevice::Text));
+        dlc_info.write(R"({"gameId":"100001","rootGameId":"200002","name":"Bonus Soundtrack DLC"})");
+    }
+    {
+        QFile base_info(QDir(game_dir).filePath(QStringLiteral("goggame-200002.info")));
+        QVERIFY(base_info.open(QIODevice::WriteOnly | QIODevice::Text));
+        base_info.write(R"({"gameId":"200002","rootGameId":"200002","name":"Actual Base Game"})");
+    }
+
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("GOG"));
+    HashMap<QString, std::vector<QString>> opts;
+    opts.emplace(QStringLiteral("directories"), std::vector<QString> { gog_root.path() });
+
+    const providers::gog::Gamelist gamelist(QStringLiteral("GOG"));
+    const HashMap<QString, model::Game*> found = gamelist.find(opts, coll, sctx);
+    const auto it = found.find(QStringLiteral("200002"));
+    QVERIFY(it != found.cend());
+    QCOMPARE(it->second->title(), QStringLiteral("Actual Base Game"));
+    QVERIFY(found.find(QStringLiteral("100001")) == found.cend());
+}
+
+void test_GameDataCache::gog_tilde_directory_expansion()
+{
+    const QString custom_root = QDir(paths::homePath()).filePath(QStringLiteral("custom_gog_tilde_test"));
+    const QString game_dir = QDir(custom_root).filePath(QStringLiteral("TildeGame"));
+    QVERIFY(QDir().mkpath(game_dir));
+    write_executable_script(QDir(game_dir).filePath(QStringLiteral("start.sh")));
+
+    providers::gog::GogProvider gog_provider;
+    gog_provider.setOption(QStringLiteral("directories"), { QStringLiteral("~/custom_gog_tilde_test") });
+    const std::vector<providers::Provider*> provider_list { &gog_provider };
+
+    auto save_cache = [&]() {
+        providers::SearchContext cache_sctx(QStringList {});
+        model::Collection& coll = *cache_sctx.get_or_create_collection(QStringLiteral("GOG"));
+        model::Game& game = *cache_sctx.create_game_for(coll);
+        cache_sctx.game_add_uri(game, QStringLiteral("gog:tilde"));
+        game.setTitle(QStringLiteral("Tilde Cached"));
+        const auto [collections, games] = cache_sctx.finalize(this->thread());
+        GameDataCache::save(cache_sctx, provider_list, collections, games);
+        qDeleteAll(games);
+        qDeleteAll(collections);
+    };
+
+    save_cache();
+    {
+        providers::SearchContext load_sctx(QStringList {});
+        QVERIFY(GameDataCache::load(load_sctx, provider_list));
+    }
+
+    {
+        QFile base_info(QDir(game_dir).filePath(QStringLiteral("goggame-333444.info")));
+        QVERIFY(base_info.open(QIODevice::WriteOnly | QIODevice::Text));
+        base_info.write(R"({"gameId":"333444","rootGameId":"333444","name":"Tilde Expanded Game"})");
+    }
+
+    {
+        providers::SearchContext load_sctx(QStringList {});
+        QVERIFY(!GameDataCache::load(load_sctx, provider_list));
+    }
+
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("GOG"));
+    HashMap<QString, std::vector<QString>> opts;
+    opts.emplace(QStringLiteral("directories"), std::vector<QString> { QStringLiteral("~/custom_gog_tilde_test") });
+
+    const providers::gog::Gamelist gamelist(QStringLiteral("GOG"));
+    const HashMap<QString, model::Game*> found = gamelist.find(opts, coll, sctx);
+    const auto it = found.find(QStringLiteral("333444"));
+    QVERIFY(it != found.cend());
+    QCOMPARE(it->second->title(), QStringLiteral("Tilde Expanded Game"));
+}
+
+void test_GameDataCache::heroic_gog_uri_favorites_migration_and_native_dedupe()
+{
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    const QString fake_home = QDir(sandbox.path()).filePath(QStringLiteral("home"));
+    QVERIFY(QDir().mkpath(fake_home));
+
+    // QStandardPaths::setTestModeEnabled(true) uses $HOME/.qttest/config
+    ScopedEnvVar env_home("HOME", fake_home);
+
+    const QString helper_path = QDir(sandbox.path()).filePath(QStringLiteral("dark1hgl"));
+    write_executable_script(helper_path);
+
+    // Heroic-only Windows game
+    const QString win_install_dir = QDir(sandbox.path()).filePath(QStringLiteral("WinGame"));
+    QVERIFY(QDir().mkpath(win_install_dir));
+    const QString win_exe = QDir(win_install_dir).filePath(QStringLiteral("game.exe"));
+    {
+        QFile f(win_exe);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("MZ");
+    }
+
+    // Native Linux game without gameinfo or goggame-*.info, also tracked by Heroic
+    const QString native_root = QDir(sandbox.path()).filePath(QStringLiteral("NativeGogRoot"));
+    const QString native_dir = QDir(native_root).filePath(QStringLiteral("SharedNativeGame"));
+    QVERIFY(QDir().mkpath(native_dir));
+    const QString native_start = QDir(native_dir).filePath(QStringLiteral("start.sh"));
+    write_executable_script(native_start);
+
+    // Put installed.json in QStandardPaths::GenericConfigLocation (under $HOME/.qttest/config in test mode)
+    const QString qttest_heroic = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/Dark1HGL/gog_store");
+    QVERIFY(QDir().mkpath(qttest_heroic));
+    {
+        QFile installed(qttest_heroic + QStringLiteral("/installed.json"));
+        QVERIFY(installed.open(QIODevice::WriteOnly | QIODevice::Text));
+        const QByteArray payload = QStringLiteral(R"({
+            "installed": [
+                {
+                    "appName": "1207664643",
+                    "install_path": "%1",
+                    "executable": "game.exe",
+                    "platform": "windows",
+                    "is_dlc": false
+                },
+                {
+                    "appName": "1444555666",
+                    "install_path": "%2",
+                    "executable": "start.sh",
+                    "platform": "linux",
+                    "is_dlc": false
+                }
+            ]
+        })").arg(win_install_dir, native_dir).toUtf8();
+        installed.write(payload);
+    }
+
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("GOG"));
+    HashMap<QString, std::vector<QString>> opts;
+    opts.emplace(QStringLiteral("launch_helper"), std::vector<QString> { helper_path });
+    opts.emplace(QStringLiteral("directories"), std::vector<QString> { native_root });
+
+    const providers::gog::Gamelist gamelist(QStringLiteral("GOG"));
+    const HashMap<QString, model::Game*> found = gamelist.find(opts, coll, sctx);
+
+    // Heroic-only game must be registered under stable gog:<id> URI
+    const auto win_it = found.find(QStringLiteral("1207664643"));
+    QVERIFY(win_it != found.cend());
+    QCOMPARE(sctx.game_by_uri(QStringLiteral("gog:1207664643")), win_it->second);
+    // Legacy filepath alias still resolves during migration
+    QCOMPARE(sctx.game_by_filepath(QFileInfo(win_exe).canonicalFilePath()), win_it->second);
+
+    // Native game without gameinfo/goggame-*.info must deduplicate with Heroic,
+    // inherit GOG ID 1444555666, and keep native start.sh launch
+    const auto native_it = found.find(QStringLiteral("1444555666"));
+    QVERIFY(native_it != found.cend());
+    QVERIFY(native_it->second->launchCmd().contains(QStringLiteral("start.sh")));
+    QVERIFY(!native_it->second->launchCmd().contains(QStringLiteral("heroic://")));
+
+    // Legacy favorites.txt containing win_exe must match and migrate to gog:1207664643
+    const QString fav_path = QDir(sandbox.path()).filePath(QStringLiteral("favorites.txt"));
+    {
+        QFile fav(fav_path);
+        QVERIFY(fav.open(QIODevice::WriteOnly | QIODevice::Text));
+        fav.write((QFileInfo(win_exe).canonicalFilePath() + QLatin1Char('\n')).toUtf8());
+    }
+
+    providers::favorites::Favorites fav_provider(fav_path);
+    fav_provider.run(sctx);
+    QVERIFY(win_it->second->isFavorite());
+
+    // Confirm favorites.txt was rewritten with the stable gog: URI
+    {
+        QFile fav(fav_path);
+        QVERIFY(fav.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString migrated = QString::fromUtf8(fav.readAll());
+        QVERIFY(migrated.contains(QStringLiteral("gog:1207664643")));
+        QVERIFY(!migrated.contains(win_exe));
+    }
+
+    // Finalize and confirm only 2 GOG games exist (no duplicate for native/Heroic)
+    const auto [collections, games] = sctx.finalize(this->thread());
+    QCOMPARE(games.size(), static_cast<size_t>(2));
+    qDeleteAll(games);
+    qDeleteAll(collections);
+}
+
+void test_GameDataCache::heroic_cache_fingerprint_tracks_mount_and_path_helper()
+{
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    const QString fake_home = QDir(sandbox.path()).filePath(QStringLiteral("home"));
+    const QString fake_bin = QDir(sandbox.path()).filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(fake_home));
+    QVERIFY(QDir().mkpath(fake_bin));
+
+    ScopedEnvVar env_home("HOME", fake_home);
+    ScopedEnvVar env_pegasus_home("PEGASUS_HOME", fake_home);
+    ScopedEnvVar env_path("PATH", fake_bin + QLatin1Char(':') + QString::fromLocal8Bit(qgetenv("PATH")));
+
+    const QString unmounted_dir = QDir(sandbox.path()).filePath(QStringLiteral("ExternalDrive/GameA"));
+    const QString qttest_heroic = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/Dark1HGL/gog_store");
+    QVERIFY(QDir().mkpath(qttest_heroic));
+    {
+        QFile installed(qttest_heroic + QStringLiteral("/installed.json"));
+        QVERIFY(installed.open(QIODevice::WriteOnly | QIODevice::Text));
+        const QByteArray payload = QStringLiteral(R"({
+            "installed": [
+                {
+                    "appName": "777888",
+                    "install_path": "%1",
+                    "executable": "game.exe",
+                    "platform": "windows",
+                    "is_dlc": false
+                }
+            ]
+        })").arg(unmounted_dir).toUtf8();
+        installed.write(payload);
+    }
+
+    providers::gog::GogProvider gog_provider;
+    const std::vector<providers::Provider*> provider_list { &gog_provider };
+
+    auto save_cache = [&]() {
+        providers::SearchContext cache_sctx(QStringList {});
+        model::Collection& coll = *cache_sctx.get_or_create_collection(QStringLiteral("GOG"));
+        model::Game& game = *cache_sctx.create_game_for(coll);
+        cache_sctx.game_add_uri(game, QStringLiteral("gog:777888"));
+        game.setTitle(QStringLiteral("Heroic Cached"));
+        const auto [collections, games] = cache_sctx.finalize(this->thread());
+        GameDataCache::save(cache_sctx, provider_list, collections, games);
+        qDeleteAll(games);
+        qDeleteAll(collections);
+    };
+
+    save_cache();
+    {
+        providers::SearchContext sctx(QStringList {});
+        QVERIFY(GameDataCache::load(sctx, provider_list));
+    }
+
+    // Mount the drive (create install_path directory) -> cache must invalidate
+    QVERIFY(QDir().mkpath(unmounted_dir));
+    {
+        providers::SearchContext sctx(QStringList {});
+        QVERIFY(!GameDataCache::load(sctx, provider_list));
+    }
+
+    save_cache();
+    {
+        providers::SearchContext sctx(QStringList {});
+        QVERIFY(GameDataCache::load(sctx, provider_list));
+    }
+
+    // Add goggame-*.info inside mounted dir -> cache must invalidate
+    {
+        QFile info(QDir(unmounted_dir).filePath(QStringLiteral("goggame-777888.info")));
+        QVERIFY(info.open(QIODevice::WriteOnly | QIODevice::Text));
+        info.write(R"({"gameId":"777888","rootGameId":"777888","name":"Mounted Game"})");
+    }
+    {
+        providers::SearchContext sctx(QStringList {});
+        QVERIFY(!GameDataCache::load(sctx, provider_list));
+    }
+
+    save_cache();
+    {
+        providers::SearchContext sctx(QStringList {});
+        QVERIFY(GameDataCache::load(sctx, provider_list));
+    }
+
+    // Add dark1hgl binary on PATH -> cache must invalidate
+    write_executable_script(QDir(fake_bin).filePath(QStringLiteral("dark1hgl")));
+    {
+        providers::SearchContext sctx(QStringList {});
+        QVERIFY(!GameDataCache::load(sctx, provider_list));
+    }
 }
 #endif
 

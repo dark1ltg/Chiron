@@ -49,7 +49,7 @@
 #include <QTextStream>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 5;
+constexpr int CACHE_SCHEMA_VERSION = 6;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -202,8 +202,85 @@ void collect_heroic_appimage_paths(const QString& dir_path, const int max_depth,
     }
 }
 
-void add_heroic_fingerprints(QJsonArray& out)
+void collect_goggame_info_files(const QString& root_dir, QStringList& out)
 {
+    QDir root(root_dir);
+    if (!root.exists())
+        return;
+
+    const QStringList name_filters { QStringLiteral("goggame-*.info") };
+    const QFileInfoList root_infos = root.entryInfoList(name_filters, QDir::Files | QDir::Readable);
+    for (const QFileInfo& fi : root_infos)
+        out.append(fi.absoluteFilePath());
+
+    const QFileInfoList subdirs = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
+    for (const QFileInfo& subdir_fi : subdirs) {
+        if (subdir_fi.isSymLink())
+            continue;
+        const QString dname = subdir_fi.fileName();
+        if (dname == QLatin1String("dosdevices")
+            || dname == QLatin1String("drive_c")
+            || dname == QLatin1String("pfx")
+            || dname.startsWith(QLatin1Char('.'))) {
+            continue;
+        }
+        const QDir subdir(subdir_fi.absoluteFilePath());
+        const QFileInfoList sub_infos = subdir.entryInfoList(name_filters, QDir::Files | QDir::Readable);
+        for (const QFileInfo& fi : sub_infos)
+            out.append(fi.absoluteFilePath());
+    }
+}
+
+void collect_heroic_installed_state(
+    const QString& installed_json_path,
+    QStringList& out_install_dirs,
+    QStringList& out_tracked_files)
+{
+    QFile file(installed_json_path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return;
+
+    const QJsonArray installed = doc.object().value(QStringLiteral("installed")).toArray();
+    for (const QJsonValue& val : installed) {
+        const QJsonObject item = val.toObject();
+        if (item.value(QStringLiteral("is_dlc")).toBool(false))
+            continue;
+
+        const QString install_path = item.value(QStringLiteral("install_path")).toString().trimmed();
+        if (install_path.isEmpty())
+            continue;
+
+        const QString cleaned_dir = QDir::cleanPath(install_path);
+        out_install_dirs.append(cleaned_dir);
+
+        const QFileInfo dir_fi(cleaned_dir);
+        if (!dir_fi.exists() || !dir_fi.isDir())
+            continue;
+
+        collect_goggame_info_files(cleaned_dir, out_tracked_files);
+
+        const QString executable = item.value(QStringLiteral("executable")).toString().trimmed();
+        if (!executable.isEmpty()) {
+            const QFileInfo exe_fi(executable);
+            const QString exe_path = exe_fi.isAbsolute()
+                ? exe_fi.absoluteFilePath()
+                : QDir(cleaned_dir).absoluteFilePath(executable);
+            out_tracked_files.append(exe_path);
+        }
+    }
+}
+
+void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const gog_provider)
+{
+    QJsonObject flatpak_obj;
+    flatpak_obj[QStringLiteral("flatpak_heroic_installed")] =
+        providers::is_flatpak_app_installed(QStringLiteral("com.heroicgameslauncher.hgl"));
+    out.append(flatpak_obj);
+
     QStringList config_candidates;
     const QStringList config_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
     for (const QString& root : config_roots) {
@@ -215,6 +292,8 @@ void add_heroic_fingerprints(QJsonArray& out)
     config_candidates << (paths::homePath() + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
 
     QSet<QString> seen_roots;
+    QStringList install_dirs;
+    QStringList tracked_install_files;
     for (const QString& raw : config_candidates) {
         const QString cleaned = QDir::cleanPath(raw);
         const QFileInfo fi(cleaned);
@@ -222,12 +301,28 @@ void add_heroic_fingerprints(QJsonArray& out)
         if (seen_roots.contains(key))
             continue;
         seen_roots.insert(key);
-        add_file_fingerprint(out, cleaned + QStringLiteral("/gog_store/installed.json"));
+        const QString installed_path = cleaned + QStringLiteral("/gog_store/installed.json");
+        add_file_fingerprint(out, installed_path);
         add_file_fingerprint(out, cleaned + QStringLiteral("/gog_store/config.json"));
+        collect_heroic_installed_state(installed_path, install_dirs, tracked_install_files);
     }
 
-    // Track Dark1HGL/Heroic AppImages and desktop entries so downloading,
-    // upgrading, or removing a launcher automatically invalidates the cache.
+    install_dirs.removeDuplicates();
+    install_dirs.sort();
+    for (const QString& dir_path : qAsConst(install_dirs)) {
+        QJsonObject dir_obj;
+        dir_obj[QStringLiteral("install_path")] = dir_path;
+        dir_obj[QStringLiteral("exists")] = QFileInfo(dir_path).isDir();
+        out.append(dir_obj);
+    }
+
+    tracked_install_files.removeDuplicates();
+    tracked_install_files.sort();
+    for (const QString& path : qAsConst(tracked_install_files))
+        add_file_fingerprint(out, path);
+
+    // Track Dark1HGL/Heroic AppImages, PATH binaries, configured helpers, and desktop entries
+    // so installing, upgrading, or removing a launcher automatically invalidates the cache.
     const QString home = paths::homePath();
     QStringList appimage_roots {
         home + QStringLiteral("/Applications"),
@@ -252,6 +347,35 @@ void add_heroic_fingerprints(QJsonArray& out)
     for (const QString& root : appimage_roots)
         collect_heroic_appimage_paths(root, 2, helper_paths);
     collect_heroic_appimage_paths(home, 0, helper_paths);
+
+    for (const QString& bin_name : {
+        QStringLiteral("dark1hgl"),
+        QStringLiteral("Dark1HGL"),
+        QStringLiteral("heroic"),
+        QStringLiteral("Heroic"),
+    }) {
+        const QString found = QStandardPaths::findExecutable(bin_name);
+        if (!found.isEmpty())
+            helper_paths.append(found);
+    }
+
+    if (gog_provider) {
+        const auto it = gog_provider->options().find(QLatin1String("launch_helper"));
+        if (it != gog_provider->options().cend()) {
+            for (const QString& raw_helper : it->second) {
+                const QString expanded = providers::expand_home_path(raw_helper);
+                if (expanded.isEmpty())
+                    continue;
+                if (expanded.contains(QLatin1Char('/'))) {
+                    helper_paths.append(expanded);
+                } else {
+                    const QString found = QStandardPaths::findExecutable(expanded);
+                    if (!found.isEmpty())
+                        helper_paths.append(found);
+                }
+            }
+        }
+    }
 
     const QStringList desktop_dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
     for (const QString& dir_path : desktop_dirs) {
@@ -366,9 +490,10 @@ void add_native_gog_fingerprints(QJsonArray& out, const providers::Provider* con
     if (gog_provider) {
         const auto it = gog_provider->options().find(QLatin1String("directories"));
         if (it != gog_provider->options().cend()) {
-            for (const QString& dir : it->second) {
-                if (!dir.isEmpty())
-                    gog_roots.append(dir);
+            for (const QString& raw_dir : it->second) {
+                const QString expanded = providers::expand_home_path(raw_dir);
+                if (!expanded.isEmpty())
+                    gog_roots.append(expanded);
             }
         }
     }
@@ -394,6 +519,7 @@ void add_native_gog_fingerprints(QJsonArray& out, const providers::Provider* con
                 const QString gameinfo = gamedir + QStringLiteral("/gameinfo");
                 if (QFileInfo::exists(gameinfo))
                     tracked_files.append(gameinfo);
+                collect_goggame_info_files(gamedir, tracked_files);
             }
         }
     }
@@ -544,11 +670,6 @@ QString GameDataCache::buildFingerprint(
             has_steam_provider = true;
     }
 
-    QJsonArray heroic_files;
-    add_heroic_fingerprints(heroic_files);
-    if (!heroic_files.isEmpty())
-        root[QStringLiteral("heroic_files")] = heroic_files;
-
     if (has_steam_provider) {
         QJsonArray steam_files;
         add_steam_fingerprints(steam_files);
@@ -557,6 +678,11 @@ QString GameDataCache::buildFingerprint(
     }
 
     if (gog_provider) {
+        QJsonArray heroic_files;
+        add_heroic_fingerprints(heroic_files, gog_provider);
+        if (!heroic_files.isEmpty())
+            root[QStringLiteral("heroic_files")] = heroic_files;
+
         QJsonArray gog_files;
         add_native_gog_fingerprints(gog_files, gog_provider);
         if (!gog_files.isEmpty())

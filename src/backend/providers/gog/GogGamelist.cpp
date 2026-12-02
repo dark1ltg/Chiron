@@ -53,13 +53,15 @@ struct GogEntry {
     QString exe;
     QString launch_cmd;
     QString workdir;
+    QString install_dir;
 
-    GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir)
+    GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir, QString install_dir = QString())
         : id(std::move(id))
         , name(std::move(name))
         , exe(std::move(exe))
         , launch_cmd(std::move(launch_cmd))
         , workdir(std::move(workdir))
+        , install_dir(std::move(install_dir))
     {}
 
     MOVE_ONLY(GogEntry)
@@ -290,14 +292,9 @@ QStringList tokenize_desktop_exec(const QString& exec)
 
 QString resolve_helper_path(const QString& candidate)
 {
-    QString trimmed = candidate.trimmed();
+    const QString trimmed = providers::expand_home_path(candidate);
     if (trimmed.isEmpty())
         return {};
-    if (trimmed == QLatin1String("~")) {
-        trimmed = paths::homePath();
-    } else if (trimmed.startsWith(QLatin1String("~/"))) {
-        trimmed = paths::homePath() + trimmed.mid(1);
-    }
     if (trimmed.contains(QLatin1Char('/'))) {
         const QFileInfo finfo(trimmed);
         if (finfo.exists() && finfo.isFile() && finfo.isExecutable())
@@ -621,7 +618,15 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
     if (info_files.isEmpty())
         return {};
 
-    auto parse_info = [](const QFileInfo& finfo, QString* name_out, QString* id_out) -> bool {
+    struct ParsedInfo {
+        QString name;
+        QString game_id;
+        QString root_game_id;
+        bool is_dlc = false;
+    };
+
+    auto parse_info = [](const QFileInfo& finfo, ParsedInfo& out) -> bool {
+        out = {};
         QFile file(finfo.absoluteFilePath());
         if (!file.open(QFile::ReadOnly | QFile::Text))
             return false;
@@ -629,11 +634,15 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
         if (!doc.isObject())
             return false;
         const QJsonObject obj = doc.object();
-        *name_out = obj.value(QLatin1String("name")).toString();
-        *id_out = obj.value(QLatin1String("gameId")).toVariant().toString();
-        if (id_out->isEmpty())
-            *id_out = obj.value(QLatin1String("rootGameId")).toVariant().toString();
-        return !name_out->isEmpty() || !id_out->isEmpty();
+        out.name = obj.value(QLatin1String("name")).toString();
+        out.game_id = obj.value(QLatin1String("gameId")).toVariant().toString();
+        out.root_game_id = obj.value(QLatin1String("rootGameId")).toVariant().toString();
+        out.is_dlc = !out.root_game_id.isEmpty()
+            && !out.game_id.isEmpty()
+            && out.root_game_id != out.game_id;
+        if (out.game_id.isEmpty())
+            out.game_id = out.root_game_id;
+        return !out.name.isEmpty() || !out.game_id.isEmpty();
     };
 
     auto maybe_set_id = [&](const QString& id) {
@@ -648,12 +657,11 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
         for (const QFileInfo& finfo : info_files) {
             if (finfo.completeBaseName() == QLatin1String("goggame-") + preferred_id
                 || finfo.fileName() == QLatin1String("goggame-") + preferred_id + QLatin1String(".info")) {
-                QString name;
-                QString id;
-                if (parse_info(finfo, &name, &id)) {
-                    maybe_set_id(id);
-                    if (!name.isEmpty())
-                        return name;
+                ParsedInfo parsed;
+                if (parse_info(finfo, parsed)) {
+                    maybe_set_id(parsed.game_id);
+                    if (!parsed.name.isEmpty())
+                        return parsed.name;
                 }
             }
         }
@@ -667,28 +675,47 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
         return a.fileName() < b.fileName();
     });
 
-    QString fallback_name;
+    QString base_fallback_name;
+    QString base_fallback_id;
+    QString dlc_fallback_name;
+    QString dlc_fallback_id;
     for (const QFileInfo& finfo : info_files) {
-        QString name;
-        QString id;
-        if (!parse_info(finfo, &name, &id))
+        ParsedInfo parsed;
+        if (!parse_info(finfo, parsed))
             continue;
 
-        if (!preferred_id.isEmpty() && id == preferred_id) {
-            maybe_set_id(id);
-            if (!name.isEmpty())
-                return name;
+        if (!preferred_id.isEmpty() && parsed.game_id == preferred_id) {
+            maybe_set_id(parsed.game_id);
+            if (!parsed.name.isEmpty())
+                return parsed.name;
         }
 
-        if (fallback_name.isEmpty() && !name.isEmpty()) {
-            fallback_name = name;
-            maybe_set_id(id);
-        } else if (looks_numeric_gog_id(id)) {
-            maybe_set_id(id);
+        if (!parsed.is_dlc) {
+            if (base_fallback_name.isEmpty() && !parsed.name.isEmpty())
+                base_fallback_name = parsed.name;
+            if (base_fallback_id.isEmpty()
+                || (!looks_numeric_gog_id(base_fallback_id) && looks_numeric_gog_id(parsed.game_id))) {
+                base_fallback_id = parsed.game_id;
+            }
+        } else {
+            if (dlc_fallback_name.isEmpty() && !parsed.name.isEmpty())
+                dlc_fallback_name = parsed.name;
+            const QString preferred_dlc_id = !parsed.root_game_id.isEmpty()
+                ? parsed.root_game_id
+                : parsed.game_id;
+            if (dlc_fallback_id.isEmpty()
+                || (!looks_numeric_gog_id(dlc_fallback_id) && looks_numeric_gog_id(preferred_dlc_id))) {
+                dlc_fallback_id = preferred_dlc_id;
+            }
         }
     }
 
-    return fallback_name;
+    if (!base_fallback_id.isEmpty())
+        maybe_set_id(base_fallback_id);
+    else if (!dlc_fallback_id.isEmpty())
+        maybe_set_id(dlc_fallback_id);
+
+    return !base_fallback_name.isEmpty() ? base_fallback_name : dlc_fallback_name;
 }
 
 QString build_heroic_launch_cmd(
@@ -843,7 +870,8 @@ void append_heroic_entries(
                 std::move(name),
                 std::move(exe),
                 build_heroic_launch_cmd(launch_prefix, root, app_name),
-                paths::homePath());
+                paths::homePath(),
+                std::move(install_path));
             added_from_root++;
         }
 
@@ -852,10 +880,46 @@ void append_heroic_entries(
     }
 }
 
+QString canonical_dir_key(const QString& dir_path)
+{
+    if (dir_path.isEmpty())
+        return {};
+    const QFileInfo fi(dir_path);
+    const QString canonical = fi.exists() ? fi.canonicalFilePath() : QString();
+    return canonical.isEmpty() ? QDir::cleanPath(dir_path) : canonical;
+}
+
 void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
 {
-    // One entry per GOG id. Prefer a launch whose install/workdir actually exists.
+    // If a native Linux start.sh install had neither gameinfo nor goggame-*.info,
+    // inherit the GOG product ID from a Heroic entry pointing at the same install_dir
+    // so both deduplicate cleanly and native start.sh still wins.
+    HashMap<QString, std::pair<QString, QString>> heroic_by_dir;
+    for (const GogEntry& entry : entries) {
+        if (!is_heroic_launch(entry.launch_cmd) || entry.id.isEmpty() || entry.install_dir.isEmpty())
+            continue;
+        const QString key = canonical_dir_key(entry.install_dir);
+        if (!key.isEmpty())
+            heroic_by_dir.emplace(key, std::make_pair(entry.id, entry.name));
+    }
+    for (GogEntry& entry : entries) {
+        if (is_heroic_launch(entry.launch_cmd) || !entry.id.isEmpty() || entry.install_dir.isEmpty())
+            continue;
+        const QString key = canonical_dir_key(entry.install_dir);
+        const auto it = heroic_by_dir.find(key);
+        if (it != heroic_by_dir.cend()) {
+            entry.id = it->second.first;
+            if ((entry.name.isEmpty() || entry.name == QFileInfo(entry.install_dir).fileName())
+                && !it->second.second.isEmpty()) {
+                entry.name = it->second.second;
+            }
+        }
+    }
+
+    // One entry per GOG id (and per install_dir for ID-less native installs).
+    // Prefer a launch whose install/workdir actually exists.
     HashMap<QString, size_t> id_index;
+    QSet<QString> seen_idless_dirs;
     std::vector<GogEntry> out;
     out.reserve(entries.size());
 
@@ -866,6 +930,12 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
 
     for (GogEntry& entry : entries) {
         if (entry.id.isEmpty()) {
+            const QString dir_key = canonical_dir_key(entry.install_dir);
+            if (!dir_key.isEmpty()) {
+                if (seen_idless_dirs.contains(dir_key))
+                    continue;
+                seen_idless_dirs.insert(dir_key);
+            }
             out.emplace_back(std::move(entry));
             continue;
         }
@@ -936,8 +1006,13 @@ std::vector<GogEntry> find_game_entries(
             paths::homePath() + QStringLiteral("/GOG Games"),
         };
         const auto directories_it = options.find(QLatin1String("directories"));
-        if (directories_it != options.cend())
-            out.insert(out.end(), directories_it->second.cbegin(), directories_it->second.cend());
+        if (directories_it != options.cend()) {
+            for (const QString& raw_dir : directories_it->second) {
+                const QString expanded = providers::expand_home_path(raw_dir);
+                if (!expanded.isEmpty())
+                    out.push_back(expanded);
+            }
+        }
 
         return out;
     }();
@@ -962,8 +1037,10 @@ std::vector<GogEntry> find_game_entries(
                 launcher_path,
                 ::utils::escape_command(launcher_path),
                 dir_it.filePath(),
+                gamedir,
             };
 
+            bool has_gameinfo_name = false;
             const QString gameinfo_path(gamedir + QStringLiteral("/gameinfo"));
             QFile config_file(gameinfo_path);
             if (config_file.open(QFile::ReadOnly | QFile::Text)) {
@@ -976,14 +1053,22 @@ std::vector<GogEntry> find_game_entries(
                 // newer installers put the locale (e.g. "en-US") on line 3 and the ID on line 4.
                 while (stream.readLineInto(&line, 256) && lineno <= 6) {
                     const QString trimmed = line.trimmed();
-                    if (lineno == 0 && !trimmed.isEmpty())
+                    if (lineno == 0 && !trimmed.isEmpty()) {
                         entry.name = trimmed;
+                        has_gameinfo_name = true;
+                    }
 
                     if (entry.id.isEmpty() && lineno >= 3 && re_numeric.match(trimmed).hasMatch())
                         entry.id = trimmed;
 
                     lineno++;
                 }
+            }
+
+            if (entry.id.isEmpty()) {
+                const QString info_name = read_goggame_info_name(gamedir, QString(), &entry.id);
+                if (!has_gameinfo_name && !info_name.isEmpty())
+                    entry.name = info_name;
             }
 
             entries.emplace_back(std::move(entry));
@@ -1010,15 +1095,36 @@ HashMap<QString, model::Game*> register_game_entries(
     HashMap<QString, model::Game*> gogid_map;
 
     for (const GogEntry& gogentry : gogentries) {
-        QFileInfo finfo(gogentry.exe);
+        model::Game* game_ptr = nullptr;
 
-        QString path = ::clean_abs_path(finfo);
-        model::Game* game_ptr = sctx.game_by_filepath(path);
-        if (!game_ptr) {
-            game_ptr = sctx.create_game_for(collection);
-            sctx.game_add_filepath(*game_ptr, std::move(path));
+        if (is_heroic_launch(gogentry.launch_cmd) && !gogentry.id.isEmpty()) {
+            const QString gog_uri = QLatin1String("gog:") % gogentry.id;
+            game_ptr = sctx.game_by_uri(gog_uri);
+            model::GameFile* file_ptr = nullptr;
+            if (!game_ptr) {
+                game_ptr = sctx.create_game_for(collection);
+                file_ptr = sctx.game_add_uri(*game_ptr, gog_uri);
+            } else {
+                sctx.game_add_to(*game_ptr, collection);
+                file_ptr = sctx.gamefile_by_uri(gog_uri);
+            }
+
+            if (file_ptr) {
+                if (!gogentry.exe.isEmpty())
+                    sctx.game_add_filepath_alias(*file_ptr, ::clean_abs_path(QFileInfo(gogentry.exe)));
+                if (!gogentry.install_dir.isEmpty())
+                    sctx.game_add_filepath_alias(*file_ptr, ::clean_abs_path(QFileInfo(gogentry.install_dir)));
+            }
         } else {
-            sctx.game_add_to(*game_ptr, collection);
+            QFileInfo finfo(gogentry.exe);
+            QString path = ::clean_abs_path(finfo);
+            game_ptr = sctx.game_by_filepath(path);
+            if (!game_ptr) {
+                game_ptr = sctx.create_game_for(collection);
+                sctx.game_add_filepath(*game_ptr, std::move(path));
+            } else {
+                sctx.game_add_to(*game_ptr, collection);
+            }
         }
 
         (*game_ptr)

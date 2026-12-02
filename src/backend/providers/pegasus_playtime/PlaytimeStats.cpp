@@ -254,7 +254,7 @@ Provider& PlaytimeStats::run(SearchContext& sctx)
                     game_ptr = sctx.gamefile_by_filepath(path);
                     // schedule a data migration if path is being used for a URI game
                     if (game_ptr && game_ptr->hasUri())
-                        m_pending_migrations.emplace_back(::clean_abs_path(game_ptr->fileinfo()), game_ptr->uri());
+                        m_pending_migrations.emplace_back(path, game_ptr->uri());
                 }
                 if (game_ptr)
                     update_stats(stat_map_gamefile[game_ptr]);

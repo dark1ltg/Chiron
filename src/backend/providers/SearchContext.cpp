@@ -196,6 +196,13 @@ model::GameFile* SearchContext::game_add_uri(model::Game& game, QString uri)
     return entry_ptr;
 }
 
+void SearchContext::game_add_filepath_alias(model::GameFile& entry, QString can_path)
+{
+    if (can_path.isEmpty())
+        return;
+    m_filepath_to_gamefile.emplace(std::move(can_path), &entry);
+}
+
 SearchContext& SearchContext::game_add_to(model::Game& game, model::Collection& collection)
 {
     m_collection_games[&collection].emplace_back(&game);

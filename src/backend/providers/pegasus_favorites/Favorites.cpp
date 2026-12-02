@@ -28,6 +28,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSet>
 #include <QTextStream>
 #include <QtConcurrent/QtConcurrent>
 
@@ -73,20 +74,58 @@ Provider& Favorites::run(SearchContext& sctx)
     QTextStream db_stream(&db_file);
     db_stream.setCodec("UTF-8");
 
+    QStringList lines;
+    QSet<QString> seen_uris;
+    bool migrated = false;
+
     QString line;
     while (db_stream.readLineInto(&line)) {
         const QString trimmed = line.trimmed();
-        if (trimmed.isEmpty() || trimmed.startsWith('#'))
+        if (trimmed.isEmpty() || trimmed.startsWith('#')) {
+            lines.append(line);
             continue;
-
-        model::Game* game_ptr = sctx.game_by_uri(trimmed);
-        if (!game_ptr) {
-            const QString path = ::clean_abs_path(QFileInfo(base_dir, trimmed));
-            game_ptr = sctx.game_by_filepath(path);
         }
 
-        if (game_ptr)
+        model::Game* game_ptr = sctx.game_by_uri(trimmed);
+        if (game_ptr) {
             game_ptr->setFavorite(true);
+            if (!seen_uris.contains(trimmed)) {
+                seen_uris.insert(trimmed);
+                lines.append(line);
+            }
+            continue;
+        }
+
+        const QString path = ::clean_abs_path(QFileInfo(base_dir, trimmed));
+        model::GameFile* const file_ptr = sctx.gamefile_by_filepath(path);
+        if (file_ptr && file_ptr->parentGame()) {
+            file_ptr->parentGame()->setFavorite(true);
+            if (file_ptr->hasUri()) {
+                const QString uri = file_ptr->uri();
+                if (!seen_uris.contains(uri)) {
+                    seen_uris.insert(uri);
+                    lines.append(uri);
+                }
+                migrated = true;
+                continue;
+            }
+        }
+
+        lines.append(line);
+    }
+    db_file.close();
+
+    if (migrated && !m_db_path.startsWith(QLatin1String(":/"))) {
+        QSaveFile save_file(m_db_path);
+        if (save_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+            QTextStream save_stream(&save_file);
+            save_stream.setCodec("UTF-8");
+            for (const QString& out_line : qAsConst(lines))
+                save_stream << out_line << '\n';
+            save_stream.flush();
+            if (save_stream.status() == QTextStream::Ok)
+                save_file.commit();
+        }
     }
 
     return *this;
