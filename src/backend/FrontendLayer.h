@@ -22,6 +22,7 @@
 
 class QQmlApplicationEngine;
 class QQmlNetworkAccessManagerFactory;
+class QTimer;
 
 
 /// Manages the dynamic reload of the frontend layer
@@ -42,7 +43,7 @@ public:
     explicit FrontendLayer(QObject* const api_public, QObject* const api_private, QObject* parent = nullptr);
     ~FrontendLayer() override;
 
-    void rebuild();
+    void rebuild(bool restore_focus = false);
     void teardown();
     void bringToFront();
     bool isLoaded() const { return m_engine; }
@@ -57,5 +58,6 @@ private:
     QObject* const m_api_public;
     QObject* const m_api_private;
     QQmlApplicationEngine* m_engine;
+    QTimer* const m_focus_timer;
     std::unique_ptr<QQmlNetworkAccessManagerFactory> m_nam_factory;
 };

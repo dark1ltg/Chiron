@@ -30,10 +30,13 @@ QString abs_workdir(const QString& workdir, const QString& base_dir, const QStri
 struct HeroicLaunchInfo {
     bool is_heroic_launch = false;
     bool is_flatpak = false;
+    bool is_no_gui = false;
     QString user_data_dir;
 };
 HeroicLaunchInfo extract_heroic_launch_info(const QString& command, const QStringList& args);
-qint64 parse_singleton_lock_target(const QString& target);
+qint64 parse_singleton_lock_target(const QString& target, const QString& local_hostname = QString());
+bool matches_heroic_process(const QString& exe_path, const QString& comm, const QStringList& argv, const QString& expected_user_data_dir);
+QString detect_heroic_fatal_launch_error(const QString& line);
 #endif
 } // namespace helpers
 
@@ -61,12 +64,22 @@ private slots:
     void onProcessStarted();
     void onProcessError(QProcess::ProcessError);
     void onProcessFinished(int, QProcess::ExitStatus);
+#ifdef Q_OS_LINUX
+    void onHeroicOutputReady();
+    void onHeroicFatalGraceTimeout();
+#endif
 
 private:
     QProcess* m_process;
     bool m_waiting_after_teardown;
 #ifdef Q_OS_LINUX
     helpers::HeroicLaunchInfo m_heroic_launch;
+    QString m_heroic_stdout_buf;
+    QString m_heroic_fatal_error;
+    bool m_heroic_abort_triggered = false;
+
+    void drainHeroicOutput();
+    void abortStuckHeroicProcess();
 #endif
 
     void runProcess(const QString&, const QStringList&, const QString&);

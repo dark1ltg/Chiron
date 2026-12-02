@@ -52,13 +52,17 @@ FrontendLayer::FrontendLayer(QObject* const api_public, QObject* const api_priva
     , m_api_public(api_public)
     , m_api_private(api_private)
     , m_engine(nullptr)
+    , m_focus_timer(new QTimer(this))
     , m_nam_factory(new DiskCachedNAMFactory)
 {
     // Note: the pointer to the Api is non-owning and constant during the runtime
+    m_focus_timer->setSingleShot(true);
+    connect(m_focus_timer, &QTimer::timeout, this, &FrontendLayer::bringToFront);
 }
 
 FrontendLayer::~FrontendLayer()
 {
+    m_focus_timer->stop();
     // Ensure the QML engine is destroyed before m_nam_factory.
     if (m_engine) {
         delete m_engine;
@@ -66,9 +70,10 @@ FrontendLayer::~FrontendLayer()
     }
 }
 
-void FrontendLayer::rebuild()
+void FrontendLayer::rebuild(bool restore_focus)
 {
     Q_ASSERT(!m_engine);
+    m_focus_timer->stop();
 
     m_engine = new QQmlApplicationEngine(this);
     m_engine->addImportPath(QStringLiteral("lib/qml"));
@@ -85,8 +90,10 @@ void FrontendLayer::rebuild()
     m_engine->rootContext()->setContextProperty(QStringLiteral("Internal"), m_api_private);
     m_engine->load(QUrl(QStringLiteral("qrc:/frontend/main.qml")));
 
-    bringToFront();
-    QTimer::singleShot(100, this, &FrontendLayer::bringToFront);
+    if (restore_focus) {
+        bringToFront();
+        m_focus_timer->start(100);
+    }
 
     emit rebuildComplete();
 }
@@ -94,6 +101,7 @@ void FrontendLayer::rebuild()
 void FrontendLayer::teardown()
 {
     Q_ASSERT(m_engine);
+    m_focus_timer->stop();
 
     // signal forwarding
     connect(m_engine, &QQmlApplicationEngine::destroyed,
@@ -115,6 +123,10 @@ void FrontendLayer::bringToFront()
     auto* const window = qobject_cast<QWindow*>(root_objects.first());
     if (!window)
         return;
+
+    const Qt::WindowStates states = window->windowStates();
+    if (states & Qt::WindowMinimized)
+        window->setWindowStates(states & ~Qt::WindowMinimized);
 
     if (!window->isVisible())
         window->show();

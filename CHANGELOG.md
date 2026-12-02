@@ -2,6 +2,20 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.10] — 2026-12-02
+
+### Fixed
+
+- **Heroic / Dark1HGL launch & exit hardening (`ProcessLauncher`, `FrontendLayer`, `Backend`)**:
+  - Detect Dark1HGL/Heroic fatal pre-launch errors (`Could not receive game data`, `No appName in protocol URL`, `Was not possible to launch using ...`, `not installed`) in headless `--no-gui` output (while forwarding all logs to `stderr`) and abort a stuck headless process cleanly instead of deadlocking invisibly
+  - Sanitize AppImage environment overrides (`LD_LIBRARY_PATH`, `LD_PRELOAD`, `APPDIR`, etc.) for `flatpak ps` / `flatpak kill`, enforce bounded timeouts, and wait for the Flatpak sandbox to exit before launching
+  - Pump non-input Qt events while waiting for Heroic/Dark1HGL processes to exit so Chiron's UI does not freeze
+  - Tighten `/proc/<pid>` verification to check `/proc/<pid>/exe`, `/proc/<pid>/comm`, `argv[0]`, and explicit `--user-data-dir=` flags instead of matching arbitrary command-line substrings (eliminating recycled-PID false positives such as editors or log tailers)
+  - Verify the hostname prefix in Chromium/Electron `SingletonLock` symlinks against the local hostname to avoid foreign locks on shared/NFS `$HOME`
+  - Treat `State:\tX` (dead) processes as exited, handle `ESRCH` races cleanly, warn and extend the `SIGTERM` grace period when an active Heroic/Dark1HGL download or save sync is running, and clean up Electron child helpers plus stale `SingletonLock`/`SingletonSocket` files on `SIGKILL` fallback
+  - Support query-style `heroic://launch?appName=...&runner=...` URLs in addition to `heroic://launch/gog/...` (while ignoring `heroic://ping`)
+  - Un-minimize minimized Chiron windows in `FrontendLayer::bringToFront()` and run the post-rebuild focus pass only when returning from a game (with a managed `QTimer` cancelled on teardown)
+
 ## [0.2.9] — 2026-12-02
 
 ### Fixed

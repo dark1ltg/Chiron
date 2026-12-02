@@ -18,6 +18,7 @@
 #include <QtTest/QtTest>
 #ifdef Q_OS_LINUX
 #include <QProcess>
+#include <QSysInfo>
 #include <QTemporaryDir>
 #include <csignal>
 #include <unistd.h>
@@ -55,8 +56,11 @@ private slots:
 #ifdef Q_OS_LINUX
     void heroic_launch_info();
     void singleton_lock_target();
+    void heroic_process_matching();
+    void heroic_fatal_error_detection();
     void heroic_closes_lingering_singleton_instance();
     void heroic_closes_post_exit_singleton_instance();
+    void heroic_aborts_stuck_headless_on_fatal_error();
 #endif
 };
 
@@ -158,7 +162,23 @@ void test_ProcessLauncher::heroic_launch_info()
         });
     QVERIFY(appimage_info.is_heroic_launch);
     QVERIFY(!appimage_info.is_flatpak);
+    QVERIFY(appimage_info.is_no_gui);
     QCOMPARE(appimage_info.user_data_dir, QStringLiteral("/home/matt/.config/heroic"));
+
+    const auto query_info = helpers::extract_heroic_launch_info(
+        QStringLiteral("/usr/bin/heroic"),
+        {
+            QStringLiteral("--no-gui"),
+            QStringLiteral("heroic://launch?appName=1207658695&runner=gog"),
+        });
+    QVERIFY(query_info.is_heroic_launch);
+    QVERIFY(query_info.is_no_gui);
+    QVERIFY(!query_info.is_flatpak);
+
+    const auto ping_info = helpers::extract_heroic_launch_info(
+        QStringLiteral("/usr/bin/heroic"),
+        { QStringLiteral("heroic://ping") });
+    QVERIFY(!ping_info.is_heroic_launch);
 
     const auto flatpak_info = helpers::extract_heroic_launch_info(
         QStringLiteral("flatpak"),
@@ -170,6 +190,7 @@ void test_ProcessLauncher::heroic_launch_info()
         });
     QVERIFY(flatpak_info.is_heroic_launch);
     QVERIFY(flatpak_info.is_flatpak);
+    QVERIFY(flatpak_info.is_no_gui);
     QVERIFY(flatpak_info.user_data_dir.isEmpty());
 
     const auto non_heroic = helpers::extract_heroic_launch_info(
@@ -183,9 +204,62 @@ void test_ProcessLauncher::singleton_lock_target()
 {
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("desktop-4242")), 4242);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765")), 98765);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765"), QStringLiteral("my-gaming-rig")), 98765);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765"), QStringLiteral("my-gaming-rig.lan")), 98765);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("other-box-98765"), QStringLiteral("my-gaming-rig")), 0);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("bad-target")), 0);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("init-1")), 0);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("nohyphen")), 0);
+}
+
+void test_ProcessLauncher::heroic_process_matching()
+{
+    const QString cfg = QStringLiteral("/home/matt/.config/heroic");
+
+    QVERIFY(helpers::matches_heroic_process(
+        QStringLiteral("/tmp/.mount_Dark1HGL/dark1hgl"),
+        QStringLiteral("dark1hgl"),
+        { QStringLiteral("/tmp/.mount_Dark1HGL/dark1hgl"), QStringLiteral("--no-gui") },
+        cfg));
+    QVERIFY(helpers::matches_heroic_process(
+        QStringLiteral("/opt/Heroic/heroic"),
+        QStringLiteral("heroic"),
+        { QStringLiteral("/opt/Heroic/heroic") },
+        cfg));
+    QVERIFY(helpers::matches_heroic_process(
+        QStringLiteral("/usr/bin/electron"),
+        QStringLiteral("electron"),
+        { QStringLiteral("electron"), QStringLiteral("--user-data-dir=/home/matt/.config/heroic") },
+        cfg));
+
+    // Recycled PID false-positive checks: tools referencing heroic paths as arguments must NOT match
+    QVERIFY(!helpers::matches_heroic_process(
+        QStringLiteral("/usr/bin/vim"),
+        QStringLiteral("vim"),
+        { QStringLiteral("vim"), QStringLiteral("/home/matt/.config/heroic/config.json") },
+        cfg));
+    QVERIFY(!helpers::matches_heroic_process(
+        QStringLiteral("/usr/bin/tail"),
+        QStringLiteral("tail"),
+        { QStringLiteral("tail"), QStringLiteral("-f"), QStringLiteral("/home/matt/.config/heroic/heroic.log") },
+        cfg));
+    QVERIFY(!helpers::matches_heroic_process(
+        QStringLiteral("/opt/Chiron/pegasus-fe"),
+        QStringLiteral("pegasus-fe"),
+        { QStringLiteral("pegasus-fe"), QStringLiteral("--user-data-dir=/home/matt/.config/heroic") },
+        cfg));
+}
+
+void test_ProcessLauncher::heroic_fatal_error_detection()
+{
+    QVERIFY(!helpers::detect_heroic_fatal_launch_error(
+        QStringLiteral("ERROR: [ProtocolHandler]: Could not receive game data for 12345!")).isEmpty());
+    QVERIFY(!helpers::detect_heroic_fatal_launch_error(
+        QStringLiteral("ERROR: [Backend]: Was not possible to launch using Proton-GE")).isEmpty());
+    QVERIFY(!helpers::detect_heroic_fatal_launch_error(
+        QStringLiteral("INFO: [ProtocolHandler]: \"Witcher 3\" not installed.")).isEmpty());
+    QVERIFY(helpers::detect_heroic_fatal_launch_error(
+        QStringLiteral("INFO: [Backend]: Launching Witcher 3 (1207658695)")).isEmpty());
 }
 
 void test_ProcessLauncher::heroic_closes_lingering_singleton_instance()
@@ -205,7 +279,7 @@ void test_ProcessLauncher::heroic_closes_lingering_singleton_instance()
     QVERIFY(lingering_pid > 1);
 
     const QString lock_path = QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"));
-    const QByteArray lock_target = QStringLiteral("testbox-%1").arg(lingering_pid).toLocal8Bit();
+    const QByteArray lock_target = QStringLiteral("%1-%2").arg(QSysInfo::machineHostName()).arg(lingering_pid).toLocal8Bit();
     QCOMPARE(::symlink(lock_target.constData(), QFile::encodeName(lock_path).constData()), 0);
 
     model::Game game(QStringLiteral("HeroicCleanupTest"));
@@ -244,7 +318,7 @@ void test_ProcessLauncher::heroic_closes_post_exit_singleton_instance()
             + QFile::encodeName(tmpdir.path()) + " >/dev/null 2>&1 &\n"
             "child_pid=$!\n"
             "echo \"$child_pid\" > " + QFile::encodeName(pid_file) + "\n"
-            "ln -sfn \"testbox-${child_pid}\" " + QFile::encodeName(QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"))) + "\n"
+            "ln -sfn \"" + QSysInfo::machineHostName().toLocal8Bit() + "-${child_pid}\" " + QFile::encodeName(QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"))) + "\n"
             "exit 0\n";
         QCOMPARE(f.write(script), static_cast<qint64>(script.size()));
         f.close();
@@ -287,6 +361,42 @@ void test_ProcessLauncher::heroic_closes_post_exit_singleton_instance()
         QTest::qWait(25);
     }
     QVERIFY2(exited, "Detached Heroic/Dark1HGL process was still alive after game exit");
+}
+
+void test_ProcessLauncher::heroic_aborts_stuck_headless_on_fatal_error()
+{
+    QTemporaryDir tmpdir;
+    QVERIFY(tmpdir.isValid());
+
+    const QString script_path = QDir(tmpdir.path()).filePath(QStringLiteral("stuck-heroic.sh"));
+    {
+        QFile f(script_path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        const QByteArray script =
+            "#!/bin/sh\n"
+            "echo 'ERROR: [ProtocolHandler]: Could not receive game data for 99999!'\n"
+            "trap 'exit 0' TERM\n"
+            "while true; do sleep 0.1; done\n";
+        QCOMPARE(f.write(script), static_cast<qint64>(script.size()));
+        f.close();
+        QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
+    model::Game game(QStringLiteral("HeroicStuckTest"));
+    game.setLaunchCmd(QStringLiteral("%1 --user-data-dir=%2 --no-gui heroic://launch/gog/99999?gui=false")
+                          .arg(script_path, tmpdir.path()));
+    model::GameFile gamefile(QStringLiteral("/tmp/heroic-stuck-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_ok(&launcher, &ProcessLauncher::processLaunchOk);
+    QSignalSpy spy_runtime_err(&launcher, &ProcessLauncher::processRuntimeError);
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(6000));
+    QCOMPARE(spy_ok.count(), 1);
+    QCOMPARE(spy_runtime_err.count(), 1);
+    QCOMPARE(spy_finished.count(), 1);
 }
 #endif
 

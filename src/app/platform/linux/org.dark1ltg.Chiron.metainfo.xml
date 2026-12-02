@@ -11,6 +11,12 @@
   </description>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.10" date="2026-12-02">
+      <description>
+        <p>Hardened Heroic / Dark1HGL lifecycle handling: automatic recovery from stuck headless pre-launch errors, strict /proc and hostname-verified SingletonLock checks, AppImage-sanitized Flatpak cleanup with exit wait, query-style heroic://launch support, and proper un-minimization and focus restoration on game exit.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.10</url>
+    </release>
     <release version="0.2.9" date="2026-12-02">
       <description>
         <p>Close Heroic / Dark1HGL cleanly when a launched GOG game exits (including pre-existing tray/background instances) and restore window focus directly back to Chiron.</p>

@@ -326,7 +326,7 @@ void Backend::onProcessFinished()
     if (m_frontend->isLoaded())
         m_frontend->bringToFront();
     else
-        m_frontend->rebuild();
+        m_frontend->rebuild(/*restore_focus=*/true);
 
     m_api_private->gamepad().start(m_args);
 }
