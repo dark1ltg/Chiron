@@ -28,9 +28,11 @@
 #include "providers/gog/GogGamelist.h"
 #include "providers/gog/GogMetadata.h"
 #include "providers/gog/GogProvider.h"
+#include "providers/lutris/LutrisProvider.h"
 #include "providers/pegasus_favorites/Favorites.h"
 #include "providers/steam/SteamGamelist.h"
 #include "providers/steam/SteamMetadata.h"
+#include "providers/steam/SteamProvider.h"
 
 
 class test_GameDataCache : public QObject {
@@ -40,6 +42,7 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
     void uri_games_survive_restore();
+    void filepath_aliases_survive_restore();
     void failed_downloads_skip_cache_save();
 #ifdef Q_OS_LINUX
     void native_gog_fingerprint_invalidates_on_change();
@@ -48,6 +51,7 @@ private slots:
     void gog_tilde_directory_expansion();
     void heroic_gog_uri_favorites_migration_and_native_dedupe();
     void heroic_cache_fingerprint_tracks_mount_and_path_helper();
+    void metafiles_steam_bin_and_lutris_cache_invalidation();
 #endif
     void steam_manifest_parsing_and_stateflags();
     void steam_metadata_cache_html_mp4_and_negative();
@@ -122,6 +126,47 @@ void test_GameDataCache::uri_games_survive_restore()
     QVERIFY(steam_coll_it != collections.cend());
     QCOMPARE((*steam_coll_it)->extraMap().value(QStringLiteral("region")).toStringList(),
              QStringList { QStringLiteral("Global") });
+    qDeleteAll(games);
+    qDeleteAll(collections);
+}
+
+void test_GameDataCache::filepath_aliases_survive_restore()
+{
+    const std::vector<providers::Provider*> no_providers;
+
+    {
+        providers::SearchContext sctx(QStringList {});
+        model::Collection& gog = *sctx.get_or_create_collection(QStringLiteral("GOG"));
+        model::Game& game = *sctx.create_game_for(gog);
+        model::GameFile* const gf = sctx.game_add_uri(game, QStringLiteral("gog:1207664643"));
+        QVERIFY(gf != nullptr);
+        sctx.game_add_filepath_alias(*gf, QStringLiteral("/games/witcher3/witcher3.exe"));
+        game.setTitle(QStringLiteral("The Witcher 3"));
+
+        const auto [collections, games] = sctx.finalize(this->thread());
+        GameDataCache::save(sctx, no_providers, collections, games);
+        qDeleteAll(games);
+        qDeleteAll(collections);
+    }
+
+    providers::SearchContext restored(QStringList {});
+    QVERIFY(GameDataCache::load(restored, no_providers));
+
+    model::GameFile* const by_uri = restored.gamefile_by_uri(QStringLiteral("gog:1207664643"));
+    model::GameFile* const by_alias = restored.gamefile_by_filepath(QStringLiteral("/games/witcher3/witcher3.exe"));
+    QVERIFY(by_uri != nullptr);
+    QCOMPARE(by_alias, by_uri);
+
+    QTemporaryFile fav_file;
+    QVERIFY(fav_file.open());
+    fav_file.write("# List of favorites\n/games/witcher3/witcher3.exe\n");
+    fav_file.close();
+
+    providers::favorites::Favorites favorites(fav_file.fileName());
+    favorites.run(restored);
+    QVERIFY(by_uri->parentGame()->isFavorite());
+
+    const auto [collections, games] = restored.finalize(this->thread());
     qDeleteAll(games);
     qDeleteAll(collections);
 }
@@ -576,6 +621,112 @@ void test_GameDataCache::heroic_cache_fingerprint_tracks_mount_and_path_helper()
     {
         providers::SearchContext sctx(QStringList {});
         QVERIFY(!GameDataCache::load(sctx, provider_list));
+    }
+}
+
+void test_GameDataCache::metafiles_steam_bin_and_lutris_cache_invalidation()
+{
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    const QString fake_home = QDir(sandbox.path()).filePath(QStringLiteral("home"));
+    const QString fake_bin = QDir(sandbox.path()).filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(fake_home));
+    QVERIFY(QDir().mkpath(fake_bin));
+
+    ScopedEnvVar env_home("HOME", fake_home);
+    ScopedEnvVar env_pegasus_home("PEGASUS_HOME", fake_home);
+    ScopedEnvVar env_path("PATH", fake_bin);
+
+    // 1. Global writableConfigDir()/metafiles changes must invalidate cache
+    {
+        const std::vector<providers::Provider*> no_providers;
+        auto save_cache = [&]() {
+            providers::SearchContext sctx(QStringList {});
+            model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("Meta"));
+            model::Game& game = *sctx.create_game_for(coll);
+            sctx.game_add_uri(game, QStringLiteral("meta:1"));
+            const auto [collections, games] = sctx.finalize(this->thread());
+            GameDataCache::save(sctx, no_providers, collections, games);
+            qDeleteAll(games);
+            qDeleteAll(collections);
+        };
+
+        save_cache();
+        {
+            providers::SearchContext sctx(QStringList {});
+            QVERIFY(GameDataCache::load(sctx, no_providers));
+        }
+
+        const QString metafiles_dir = QDir(paths::writableConfigDir()).filePath(QStringLiteral("metafiles"));
+        QVERIFY(QDir().mkpath(metafiles_dir));
+        {
+            QFile meta(QDir(metafiles_dir).filePath(QStringLiteral("custom.metadata.pegasus.txt")));
+            QVERIFY(meta.open(QIODevice::WriteOnly | QIODevice::Text));
+            meta.write("collection: Custom\n");
+        }
+        {
+            providers::SearchContext sctx(QStringList {});
+            QVERIFY(!GameDataCache::load(sctx, no_providers));
+        }
+    }
+
+    // 2. Native steam binary appearance on PATH must invalidate Steam cache
+    {
+        providers::steam::SteamProvider steam_provider;
+        const std::vector<providers::Provider*> provider_list { &steam_provider };
+        {
+            providers::SearchContext sctx(QStringList {});
+            model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("Steam"));
+            model::Game& game = *sctx.create_game_for(coll);
+            sctx.game_add_uri(game, QStringLiteral("steam:42"));
+            const auto [collections, games] = sctx.finalize(this->thread());
+            GameDataCache::save(sctx, provider_list, collections, games);
+            qDeleteAll(games);
+            qDeleteAll(collections);
+        }
+        {
+            providers::SearchContext sctx(QStringList {});
+            QVERIFY(GameDataCache::load(sctx, provider_list));
+        }
+
+        write_executable_script(QDir(fake_bin).filePath(QStringLiteral("steam")));
+        {
+            providers::SearchContext sctx(QStringList {});
+            QVERIFY(!GameDataCache::load(sctx, provider_list));
+        }
+    }
+
+    // 3. Lutris pga.db creation/update must invalidate Lutris cache
+    {
+        providers::lutris::LutrisProvider lutris_provider;
+        const std::vector<providers::Provider*> provider_list { &lutris_provider };
+        {
+            providers::SearchContext sctx(QStringList {});
+            model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("Lutris"));
+            model::Game& game = *sctx.create_game_for(coll);
+            sctx.game_add_uri(game, QStringLiteral("lutris:demo"));
+            const auto [collections, games] = sctx.finalize(this->thread());
+            GameDataCache::save(sctx, provider_list, collections, games);
+            qDeleteAll(games);
+            qDeleteAll(collections);
+        }
+        {
+            providers::SearchContext sctx(QStringList {});
+            QVERIFY(GameDataCache::load(sctx, provider_list));
+        }
+
+        const QString lutris_dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+            + QStringLiteral("/lutris");
+        QVERIFY(QDir().mkpath(lutris_dir));
+        {
+            QFile db(QDir(lutris_dir).filePath(QStringLiteral("pga.db")));
+            QVERIFY(db.open(QIODevice::WriteOnly));
+            db.write("SQLite format 3");
+        }
+        {
+            providers::SearchContext sctx(QStringList {});
+            QVERIFY(!GameDataCache::load(sctx, provider_list));
+        }
     }
 }
 #endif

@@ -30,6 +30,8 @@
 #include "model/gaming/GameFile.h"
 #include "types/AssetType.h"
 #include "utils/CommandTokenizer.h"
+#include "utils/HashMap.h"
+#include "utils/PathTools.h"
 
 #include <QCryptographicHash>
 #include <QDate>
@@ -49,7 +51,7 @@
 #include <QTextStream>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 6;
+constexpr int CACHE_SCHEMA_VERSION = 7;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -166,7 +168,7 @@ void add_metadata_fingerprints(QJsonArray& out, const QString& dir_path)
         QStringLiteral("*.metadata.txt"),
     };
     QStringList matched_files;
-    QDirIterator it(dir.absolutePath(), filters, QDir::Files | QDir::NoSymLinks);
+    QDirIterator it(dir.absolutePath(), filters, QDir::Files);
     while (it.hasNext())
         matched_files.append(it.next());
     matched_files.sort();
@@ -424,8 +426,15 @@ void collect_steam_vdf_dirs(const QString& vdf_path, QStringList& out_steamapps)
 
 void add_steam_fingerprints(QJsonArray& out)
 {
+    const bool flatpak_steam_installed =
+        providers::is_flatpak_app_installed(QStringLiteral("com.valvesoftware.Steam"));
+    QJsonObject runtime_obj;
+    runtime_obj[QStringLiteral("steam_bin")] = QStandardPaths::findExecutable(QStringLiteral("steam"));
+    runtime_obj[QStringLiteral("flatpak_steam_installed")] = flatpak_steam_installed;
+    out.append(runtime_obj);
+
     QStringList steam_roots;
-    if (providers::is_flatpak_app_installed(QStringLiteral("com.valvesoftware.Steam")))
+    if (flatpak_steam_installed)
         steam_roots << providers::steam_flatpak_data_dir();
 
     const QStringList std_paths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
@@ -529,6 +538,19 @@ void add_native_gog_fingerprints(QJsonArray& out, const providers::Provider* con
     for (const QString& path : qAsConst(tracked_files))
         add_file_fingerprint(out, path);
 }
+
+void add_lutris_fingerprints(QJsonArray& out)
+{
+    const QStringList data_roots = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    for (const QString& root_path : data_roots) {
+        const QString lutris_dir = root_path + QLatin1String("/lutris");
+        if (!QFileInfo::exists(lutris_dir))
+            continue;
+        add_file_fingerprint(out, lutris_dir + QLatin1String("/pga.db"));
+        add_file_fingerprint(out, lutris_dir + QLatin1String("/pga.db-wal"));
+        return;
+    }
+}
 #endif
 
 bool cached_launch_commands_valid(const QJsonArray& games)
@@ -570,7 +592,9 @@ QJsonObject collection_to_json(const model::Collection& collection)
     return obj;
 }
 
-QJsonObject game_to_json(const model::Game& game)
+QJsonObject game_to_json(
+    const model::Game& game,
+    const HashMap<const model::GameFile*, QStringList>& aliases_by_file)
 {
     QJsonObject obj;
     obj[QStringLiteral("title")] = game.title();
@@ -613,6 +637,9 @@ QJsonObject game_to_json(const model::Game& game)
             file_obj[QStringLiteral("path")] = file->path();
             file_obj[QStringLiteral("name")] = file->name();
             file_obj[QStringLiteral("uri")] = file->uri();
+            const auto alias_it = aliases_by_file.find(file);
+            if (alias_it != aliases_by_file.cend() && !alias_it->second.isEmpty())
+                add_non_empty_array(file_obj, QStringLiteral("aliases"), string_list_to_json(alias_it->second));
             files.append(file_obj);
         }
     }
@@ -654,6 +681,7 @@ QString GameDataCache::buildFingerprint(
         add_metadata_fingerprints(metadata_files, dir);
         add_file_fingerprint(metadata_files, QDir(dir).absoluteFilePath(QStringLiteral("settings.txt")));
     }
+    add_metadata_fingerprints(metadata_files, QDir(paths::writableConfigDir()).absoluteFilePath(QStringLiteral("metafiles")));
     for (const QString& dir : sctx.root_game_dirs())
         add_metadata_fingerprints(metadata_files, dir);
     root[QStringLiteral("metadata_files")] = metadata_files;
@@ -661,6 +689,7 @@ QString GameDataCache::buildFingerprint(
 #ifdef Q_OS_LINUX
     const providers::Provider* gog_provider = nullptr;
     bool has_steam_provider = false;
+    bool has_lutris_provider = false;
     for (const providers::Provider* provider : providers) {
         if (!provider)
             continue;
@@ -668,6 +697,8 @@ QString GameDataCache::buildFingerprint(
             gog_provider = provider;
         else if (provider->codename() == QLatin1String("steam"))
             has_steam_provider = true;
+        else if (provider->codename() == QLatin1String("lutris"))
+            has_lutris_provider = true;
     }
 
     if (has_steam_provider) {
@@ -675,6 +706,13 @@ QString GameDataCache::buildFingerprint(
         add_steam_fingerprints(steam_files);
         if (!steam_files.isEmpty())
             root[QStringLiteral("steam_files")] = steam_files;
+    }
+
+    if (has_lutris_provider) {
+        QJsonArray lutris_files;
+        add_lutris_fingerprints(lutris_files);
+        if (!lutris_files.isEmpty())
+            root[QStringLiteral("lutris_files")] = lutris_files;
     }
 
     if (gog_provider) {
@@ -799,6 +837,12 @@ bool GameDataCache::load(
                 const QString file_name = file_obj.value(QStringLiteral("name")).toString();
                 if (!file_name.isEmpty())
                     game_file->setName(file_name);
+
+                const QStringList aliases = json_to_string_list(file_obj.value(QStringLiteral("aliases")));
+                for (const QString& alias : aliases) {
+                    if (!alias.isEmpty())
+                        sctx.game_add_filepath_alias(*game_file, alias);
+                }
             }
         }
     }
@@ -831,10 +875,28 @@ void GameDataCache::save(
     }
     add_non_empty_array(root, QStringLiteral("collections"), collection_array);
 
+    HashMap<const model::GameFile*, QStringList> aliases_by_file;
+    for (const auto& entry : sctx.current_filepath_to_entry_map()) {
+        const model::GameFile* const file = entry.second;
+        if (!file)
+            continue;
+        const QString& alias_path = entry.first;
+        if (alias_path.isEmpty()
+            || alias_path == file->path()
+            || alias_path == ::clean_abs_path(file->fileinfo())) {
+            continue;
+        }
+        aliases_by_file[file].append(alias_path);
+    }
+    for (auto& pair : aliases_by_file) {
+        pair.second.removeDuplicates();
+        pair.second.sort();
+    }
+
     QJsonArray game_array;
     for (const model::Game* game : games) {
         if (game)
-            game_array.append(game_to_json(*game));
+            game_array.append(game_to_json(*game, aliases_by_file));
     }
     add_non_empty_array(root, QStringLiteral("games"), game_array);
 
