@@ -86,13 +86,13 @@ Item {
                 text: {
                     if (!game)
                         return "-";
-                    if (isNaN(game.lastPlayed))
+                    if (!game.lastPlayed || isNaN(game.lastPlayed))
                         return "never";
 
                     var now = new Date();
 
                     var diffHours = (now.getTime() - game.lastPlayed.getTime()) / 1000 / 60 / 60;
-                    if (diffHours < 24 && now.getDate() === game.lastPlayed.getDate())
+                    if (diffHours < 0 || (diffHours < 24 && now.getDate() === game.lastPlayed.getDate()))
                         return "today";
 
                     var diffDays = Math.round(diffHours / 24);

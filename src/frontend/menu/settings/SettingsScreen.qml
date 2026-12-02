@@ -38,7 +38,7 @@ FocusScope {
 
     anchors.fill: parent
     enabled: focus
-    visible: 0 < (x + width) && x < Window.window.width
+    visible: Window.window !== null && 0 < (x + width) && x < Window.window.width
 
 
     SettingsMain {

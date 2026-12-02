@@ -69,7 +69,7 @@ Item {
     }
 
     Image {
-        source: "../assets/logos/" + platformShortName + ".svg"
+        source: platformShortName ? ("../assets/logos/" + platformShortName + ".svg") : ""
         sourceSize.height: 100
         fillMode: Image.PreserveAspectFit
 

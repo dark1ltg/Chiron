@@ -29,6 +29,11 @@ Rectangle {
     readonly property color colorHover: "#c55"
     property real activationPercent: 0.0
 
+    onFocusChanged: {
+        if (!focus)
+            stopActivation();
+    }
+
     Keys.onPressed: {
         if (api.keys.isAccept(event) && !event.isAutoRepeat) {
             event.accepted = true;
@@ -78,6 +83,7 @@ Rectangle {
             startActivation();
         }
         onReleased: stopActivation()
+        onCanceled: stopActivation()
     }
 
 

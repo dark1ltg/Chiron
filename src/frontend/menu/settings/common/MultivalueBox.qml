@@ -23,6 +23,7 @@ FocusScope {
 
     property alias model: list.model
     property alias index: list.currentIndex
+    property bool translateItems: false
 
     readonly property int textSize: vpx(22)
     readonly property int itemHeight: 2.25 * textSize
@@ -30,7 +31,13 @@ FocusScope {
     signal close
     signal select(int index)
 
-    onFocusChanged: if (focus) root.state = "open";
+    onFocusChanged: {
+        if (focus) {
+            root.state = "open";
+            if (list.currentIndex >= 0 && list.currentIndex < list.count)
+                list.positionViewAtIndex(list.currentIndex, ListView.Center);
+        }
+    }
     function triggerClose() {
         root.state = "";
         root.close();
@@ -51,7 +58,8 @@ FocusScope {
         }
         else if (api.keys.isAccept(event)) {
             event.accepted = true;
-            select(index);
+            if (index >= 0 && index < list.count)
+                select(index);
             triggerClose();
         }
     }
@@ -141,7 +149,7 @@ FocusScope {
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
 
-                text: model.name
+                text: root.translateItems ? (qsTranslate("SettingsMain", model.name) + api.tr) : model.name
                 color: "#444"
                 font.pixelSize: root.textSize
                 font.family: globalFonts.sans

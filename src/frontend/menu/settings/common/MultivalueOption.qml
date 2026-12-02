@@ -22,6 +22,7 @@ FocusScope {
     id: root
 
     property alias label: label.text
+    property alias desc: description.text
     property alias value: value.text
 
     property int fontSize: vpx(22)
@@ -31,7 +32,7 @@ FocusScope {
 
 
     width: parent.width
-    height: fontSize * 2.5
+    height: Math.max(fontSize * 2.5, labelContainer.height + fontSize * 1.25)
 
     Keys.onPressed: {
         if (api.keys.isAccept(event) && !event.isAutoRepeat) {
@@ -52,16 +53,37 @@ FocusScope {
         visible: parent.focus || mouseArea.containsMouse
     }
 
-    Text {
-        id: label
+    Column {
+        id: labelContainer
+        anchors {
+            left: parent.left; leftMargin: horizontalPadding
+            verticalCenter: parent.verticalCenter
+        }
+        width: parent.width * 0.72 - horizontalPadding
 
-        anchors.left: parent.left
-        anchors.leftMargin: horizontalPadding
-        anchors.verticalCenter: parent.verticalCenter
+        spacing: fontSize * 0.25
+        height: label.height + (description.text ? spacing + description.height : 0)
 
-        color: "#eee"
-        font.pixelSize: fontSize
-        font.family: globalFonts.sans
+        Text {
+            id: label
+
+            color: "#eee"
+            font.pixelSize: fontSize
+            font.family: globalFonts.sans
+        }
+
+        Text {
+            id: description
+
+            color: "#999"
+            font.pixelSize: fontSize * 0.8
+            font.family: globalFonts.sans
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            wrapMode: Text.WordWrap
+            visible: text.length > 0
+        }
     }
 
     Text {

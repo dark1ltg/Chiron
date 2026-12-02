@@ -118,6 +118,7 @@ FocusScope {
                     MouseArea {
                         anchors.fill: parent
                         onClicked: {
+                            list.focus = true;
                             const new_idx = list.indexAt(mouse.x, list.contentY + mouse.y);
                             if (new_idx >= 0) {
                                 list.currentIndex = new_idx;
@@ -138,6 +139,7 @@ FocusScope {
 
                     icon: "+"
                     color: "#4c5"
+                    KeyNavigation.left: list.count > 0 ? list : null
                     onPressed: Internal.settings.requestAndroidDir()
                 }
             }

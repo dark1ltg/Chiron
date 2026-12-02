@@ -30,10 +30,12 @@
         <file>pegasus-theme-grid/assets/logos/atari5200.svg</file>
         <file>pegasus-theme-grid/assets/logos/atari7800.svg</file>
         <file>pegasus-theme-grid/assets/logos/atari800.svg</file>
+        <file>pegasus-theme-grid/assets/logos/atarifalcon.svg</file>
         <file>pegasus-theme-grid/assets/logos/atarijaguar.svg</file>
         <file>pegasus-theme-grid/assets/logos/atarijaguarcd.svg</file>
         <file>pegasus-theme-grid/assets/logos/atarilynx.svg</file>
         <file>pegasus-theme-grid/assets/logos/atarist.svg</file>
+        <file>pegasus-theme-grid/assets/logos/atarixe.svg</file>
         <file>pegasus-theme-grid/assets/logos/c64.svg</file>
         <file>pegasus-theme-grid/assets/logos/coco.svg</file>
         <file>pegasus-theme-grid/assets/logos/colecovision.svg</file>
@@ -70,6 +72,7 @@
         <file>pegasus-theme-grid/assets/logos/odyssey2.svg</file>
         <file>pegasus-theme-grid/assets/logos/pc.svg</file>
         <file>pegasus-theme-grid/assets/logos/pcengine.svg</file>
+        <file>pegasus-theme-grid/assets/logos/pcengine-cd.svg</file>
         <file>pegasus-theme-grid/assets/logos/ports.svg</file>
         <file>pegasus-theme-grid/assets/logos/ps2.svg</file>
         <file>pegasus-theme-grid/assets/logos/ps3.svg</file>
@@ -77,11 +80,13 @@
         <file>pegasus-theme-grid/assets/logos/psx.svg</file>
         <file>pegasus-theme-grid/assets/logos/residualvm.svg</file>
         <file>pegasus-theme-grid/assets/logos/retropie.svg</file>
+        <file>pegasus-theme-grid/assets/logos/saturn.svg</file>
         <file>pegasus-theme-grid/assets/logos/scummvm.svg</file>
         <file>pegasus-theme-grid/assets/logos/sega32x.svg</file>
         <file>pegasus-theme-grid/assets/logos/segacd.svg</file>
         <file>pegasus-theme-grid/assets/logos/sg-1000.svg</file>
         <file>pegasus-theme-grid/assets/logos/snes.svg</file>
+        <file>pegasus-theme-grid/assets/logos/solarus.svg</file>
         <file>pegasus-theme-grid/assets/logos/steam.svg</file>
         <file>pegasus-theme-grid/assets/logos/switch.svg</file>
         <file>pegasus-theme-grid/assets/logos/turbografx16.svg</file>

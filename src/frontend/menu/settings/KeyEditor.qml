@@ -29,7 +29,7 @@ FocusScope {
 
     anchors.fill: parent
     enabled: focus
-    visible: 0 < (x + width) && x < Window.window.width
+    visible: Window.window !== null && 0 < (x + width) && x < Window.window.width
 
     Keys.onPressed: {
         if (api.keys.isCancel(event) && !event.isAutoRepeat) {
@@ -41,11 +41,13 @@ FocusScope {
 
     PegasusUtils.HorizontalSwipeArea {
         anchors.fill: parent
+        enabled: !recoder.focus
         onSwipeRight: root.close()
     }
 
     MouseArea {
         anchors.fill: parent
+        enabled: !recoder.focus
         acceptedButtons: Qt.RightButton
         onClicked: root.close()
     }
@@ -57,6 +59,7 @@ FocusScope {
     }
 
     KeyEditorResetButton {
+        id: resetButton
         anchors.bottom: header.bottom
         anchors.bottomMargin: vpx(16)
         anchors.right: header.horizontalCenter
@@ -77,6 +80,7 @@ FocusScope {
         width: parent.width * 0.5
 
         focus: true
+        KeyNavigation.up: resetButton
 
         model: Internal.settings.keyEditor.eventCount
         delegate: KeyEditorEntry {

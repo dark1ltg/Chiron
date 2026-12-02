@@ -24,7 +24,7 @@ FocusScope {
 
     signal close()
 
-    visible: x < Window.window.width
+    visible: Window.window !== null && x < Window.window.width
 
 
     Rectangle {

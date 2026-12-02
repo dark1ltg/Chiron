@@ -35,7 +35,7 @@ FocusScope {
 
     width: parent.width
     height: parent.height
-    visible: 0 < (x + width) && x < Window.window.width
+    visible: Window.window !== null && 0 < (x + width) && x < Window.window.width
 
     enabled: focus
 
@@ -198,6 +198,7 @@ FocusScope {
             roleValue: SettingsEntry.Type.Select
             MultivalueOption {
                 label: qsTr(model.label) + api.tr
+                desc: model.desc ? (qsTr(model.desc) + api.tr) : ""
                 value: model.selectValue
                 onActivate: model.selectBox.focus = true
             }
@@ -285,6 +286,7 @@ FocusScope {
 
         model: hideDelayModel
         index: root.hideDelayIndex(Internal.settings.hideDelayAfterLaunch)
+        translateItems: true
 
         onClose: options.focus = true
         onSelect: {
