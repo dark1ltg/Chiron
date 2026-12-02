@@ -80,7 +80,29 @@ void execute_all(const std::vector<QString>& paths, const QStringList& args)
         cmd.append(args);
         android::run_script(cmd);
         #else
-        QProcess::execute(paths[i], args);
+        QProcess proc;
+        proc.setProcessChannelMode(QProcess::ForwardedChannels);
+        #ifdef Q_OS_LINUX
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        const QStringList drop {
+            QStringLiteral("LD_LIBRARY_PATH"),
+            QStringLiteral("LD_PRELOAD"),
+            QStringLiteral("QT_PLUGIN_PATH"),
+            QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
+            QStringLiteral("APPDIR"),
+            QStringLiteral("APPIMAGE"),
+            QStringLiteral("ARGV0"),
+            QStringLiteral("PYTHONHOME"),
+            QStringLiteral("PYTHONPATH"),
+            QStringLiteral("PERLLIB"),
+        };
+        for (const QString& key : drop)
+            env.remove(key);
+        proc.setProcessEnvironment(env);
+        #endif
+        proc.start(paths[i], args);
+        if (proc.waitForStarted(-1))
+            proc.waitForFinished(-1);
         #endif
     }
 }

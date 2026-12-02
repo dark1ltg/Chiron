@@ -161,6 +161,12 @@ ProcessLauncher::ProcessLauncher(QObject* parent)
 void ProcessLauncher::onLaunchRequested(const model::GameFile* q_gamefile)
 {
     Q_ASSERT(q_gamefile);
+#ifndef Q_OS_ANDROID
+    if (m_process) {
+        Log::warning(LOGMSG("A game process is already running; ignoring duplicate launch request"));
+        return;
+    }
+#endif
 
     const model::GameFile& gamefile = *q_gamefile;
     const model::Game& game = *gamefile.parentGame();
@@ -318,27 +324,30 @@ void ProcessLauncher::onProcessStarted()
 
 void ProcessLauncher::onProcessError(QProcess::ProcessError error)
 {
-    Q_ASSERT(m_process);
+    if (!m_process)
+        return;
 
     const QString message = processerror_to_string(error).arg(m_process->program());
 
-    switch (m_process->state()) {
-        case QProcess::Starting:
-        case QProcess::NotRunning:
-            emit processLaunchError(message);
-            Log::warning(message);
-            afterRun(); // finished() won't run
-            break;
-
-        case QProcess::Running:
-            emit processRuntimeError(message);
-            break;
+    // Only FailedToStart means the process never launched and finished() will not run.
+    // For QProcess::Crashed, Qt transitions state to NotRunning before emitting
+    // errorOccurred(Crashed) and then immediately emits finished(CrashExit);
+    // calling afterRun() here would null out m_process before onProcessFinished() runs.
+    if (error == QProcess::FailedToStart) {
+        emit processLaunchError(message);
+        Log::warning(message);
+        afterRun();
+        return;
     }
+
+    Log::warning(message);
+    emit processRuntimeError(message);
 }
 
 void ProcessLauncher::onProcessFinished(int exitcode, QProcess::ExitStatus exitstatus)
 {
-    Q_ASSERT(m_process);
+    if (!m_process)
+        return;
     Log::info(SEPARATOR);
 
     switch (exitstatus) {
@@ -369,7 +378,8 @@ void ProcessLauncher::beforeRun(const QString& game_path)
 void ProcessLauncher::afterRun()
 {
 #ifndef Q_OS_ANDROID
-    Q_ASSERT(m_process);
+    if (!m_process)
+        return;
     m_process->deleteLater();
     m_process = nullptr;
 #endif

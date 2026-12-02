@@ -27,6 +27,7 @@
 #include "model/gaming/Game.h"
 #include "model/gaming/GameFile.h"
 #include "types/AssetType.h"
+#include "utils/CommandTokenizer.h"
 
 #include <QCryptographicHash>
 #include <QDate>
@@ -39,11 +40,12 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 2;
+constexpr int CACHE_SCHEMA_VERSION = 3;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -165,25 +167,123 @@ void add_metadata_fingerprints(QJsonArray& out, const QString& dir_path)
 }
 
 #ifdef Q_OS_LINUX
-void add_heroic_fingerprints(QJsonArray& out)
+void collect_heroic_appimage_paths(const QString& dir_path, const int max_depth, QStringList& out)
 {
-    QStringList roots;
-    const QStringList config_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
-    for (const QString& root : config_roots) {
-        roots << (root + QStringLiteral("/Dark1HGL"));
-        roots << (root + QStringLiteral("/dark1hgl"));
-        roots << (root + QStringLiteral("/Heroic"));
-        roots << (root + QStringLiteral("/heroic"));
-    }
-    roots << (paths::homePath() + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
-    roots.removeDuplicates();
+    QDir dir(dir_path);
+    if (!dir.exists())
+        return;
 
-    for (const QString& root : roots) {
-        add_file_fingerprint(out, root + QStringLiteral("/gog_store/installed.json"));
-        add_file_fingerprint(out, root + QStringLiteral("/gog_store/config.json"));
+    const QFileInfoList entries = dir.entryInfoList(
+        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
+    for (const QFileInfo& fi : entries) {
+        if (fi.isFile()) {
+            const QString lower = fi.fileName().toLower();
+            if (!lower.endsWith(QLatin1String(".appimage")))
+                continue;
+            if (!lower.contains(QLatin1String("heroic"))
+                && !lower.contains(QLatin1String("dark1hgl"))
+                && !lower.contains(QLatin1String("dark1-hgl"))) {
+                continue;
+            }
+            if (fi.isExecutable())
+                out.append(fi.absoluteFilePath());
+        } else if (max_depth > 0 && fi.isDir() && !fi.isSymLink()) {
+            if (!fi.fileName().startsWith(QLatin1Char('.')))
+                collect_heroic_appimage_paths(fi.absoluteFilePath(), max_depth - 1, out);
+        }
     }
 }
+
+void add_heroic_fingerprints(QJsonArray& out)
+{
+    QStringList config_candidates;
+    const QStringList config_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    for (const QString& root : config_roots) {
+        config_candidates << (root + QStringLiteral("/Dark1HGL"));
+        config_candidates << (root + QStringLiteral("/dark1hgl"));
+        config_candidates << (root + QStringLiteral("/Heroic"));
+        config_candidates << (root + QStringLiteral("/heroic"));
+    }
+    config_candidates << (paths::homePath() + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
+
+    QSet<QString> seen_roots;
+    for (const QString& raw : config_candidates) {
+        const QString cleaned = QDir::cleanPath(raw);
+        const QFileInfo fi(cleaned);
+        const QString key = fi.exists() ? fi.canonicalFilePath() : cleaned;
+        if (seen_roots.contains(key))
+            continue;
+        seen_roots.insert(key);
+        add_file_fingerprint(out, cleaned + QStringLiteral("/gog_store/installed.json"));
+        add_file_fingerprint(out, cleaned + QStringLiteral("/gog_store/config.json"));
+    }
+
+    // Track Dark1HGL/Heroic AppImages and desktop entries so downloading,
+    // upgrading, or removing a launcher automatically invalidates the cache.
+    const QString home = paths::homePath();
+    QStringList appimage_roots {
+        home + QStringLiteral("/Applications"),
+        home + QStringLiteral("/AppImages"),
+        home + QStringLiteral("/appimages"),
+        home + QStringLiteral("/Games"),
+        home + QStringLiteral("/Downloads"),
+        home + QStringLiteral("/Desktop"),
+        home + QStringLiteral("/.local/bin"),
+        home + QStringLiteral("/bin"),
+        QStringLiteral("/opt"),
+    };
+    const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (!downloads.isEmpty())
+        appimage_roots << downloads;
+    const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    if (!desktop.isEmpty())
+        appimage_roots << desktop;
+    appimage_roots.removeDuplicates();
+
+    QStringList helper_paths;
+    for (const QString& root : appimage_roots)
+        collect_heroic_appimage_paths(root, 2, helper_paths);
+    collect_heroic_appimage_paths(home, 0, helper_paths);
+
+    const QStringList desktop_dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    for (const QString& dir_path : desktop_dirs) {
+        QDirIterator it(dir_path, QStringList { QStringLiteral("*.desktop") }, QDir::Files);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            const QString lower = it.fileName().toLower();
+            if (lower.contains(QLatin1String("heroic")) || lower.contains(QLatin1String("dark1")))
+                helper_paths.append(path);
+        }
+    }
+
+    helper_paths.removeDuplicates();
+    helper_paths.sort();
+    for (const QString& path : helper_paths)
+        add_file_fingerprint(out, path);
+}
 #endif
+
+bool cached_launch_commands_valid(const QJsonArray& games)
+{
+    for (const QJsonValue& value : games) {
+        const QString launch_cmd = value.toObject().value(QStringLiteral("launch_cmd")).toString();
+        if (launch_cmd.isEmpty())
+            continue;
+        const QStringList tokens = ::utils::tokenize_command(launch_cmd);
+        if (tokens.isEmpty())
+            continue;
+        const QString& cmd = tokens.first();
+        // Skip template variables like {file.path} or relative commands resolved via PATH/basedir.
+        if (cmd.contains(QLatin1Char('{')) || !QFileInfo(cmd).isAbsolute())
+            continue;
+        const QFileInfo fi(cmd);
+        if (!fi.exists() || !fi.isExecutable()) {
+            Log::info(LOGMSG("Ignoring game index cache: cached launch executable missing (`%1`)").arg(cmd));
+            return false;
+        }
+    }
+    return true;
+}
 
 QJsonObject collection_to_json(const model::Collection& collection)
 {
@@ -312,6 +412,10 @@ bool GameDataCache::load(
         return false;
     }
 
+    const QJsonArray games = root.value(QStringLiteral("games")).toArray();
+    if (!cached_launch_commands_valid(games))
+        return false;
+
     const QJsonArray collections = root.value(QStringLiteral("collections")).toArray();
     for (const QJsonValue& value : collections) {
         const QJsonObject obj = value.toObject();
@@ -330,7 +434,6 @@ bool GameDataCache::load(
         assets_from_json(collection->assetsMut(), obj.value(QStringLiteral("assets")));
     }
 
-    const QJsonArray games = root.value(QStringLiteral("games")).toArray();
     for (const QJsonValue& value : games) {
         const QJsonObject obj = value.toObject();
         const QString title = obj.value(QStringLiteral("title")).toString();
