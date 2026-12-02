@@ -43,20 +43,20 @@ Item {
         anchors { fill: parent; margins: vpx(5) }
 
         asynchronous: true
-        visible: source != ""
+        visible: source != "" && status !== Image.Error
 
-        source: game.assets.boxFront
+        source: (game && (game.assets.boxFront
             || game.assets.poster
             || game.assets.banner
             || game.assets.steam
             || game.assets.tile
-            || game.assets.cartridge
-            || collection.assets.boxFront
+            || game.assets.cartridge))
+            || (collection && (collection.assets.boxFront
             || collection.assets.poster
             || collection.assets.banner
             || collection.assets.steam
             || collection.assets.tile
-            || collection.assets.cartridge
+            || collection.assets.cartridge))
             || ""
         sourceSize { width: 256; height: 256 }
         fillMode: Image.PreserveAspectFit
@@ -67,7 +67,7 @@ Item {
 
         Rectangle {
             anchors.centerIn: parent
-            visible: game.missing
+            visible: game ? game.missing : false
 
             color: "#808080"
             width: boxFront.width
@@ -83,6 +83,7 @@ Item {
         source: "../assets/loading-spinner.png"
 
         RotationAnimator on rotation {
+            running: parent.visible
             loops: Animator.Infinite;
             from: 0;
             to: 360;
@@ -96,10 +97,10 @@ Item {
 
         visible: !boxFront.visible
 
-        text: game.title
+        text: game ? game.title : ""
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
-        color: game.missing ? "#808080" : "#eee"
+        color: (game && game.missing) ? "#808080" : "#eee"
         font {
             pixelSize: vpx(16)
             family: globalFonts.sans
@@ -107,7 +108,7 @@ Item {
     }
 
     FavoriteHeart {
-        visible: game.favorite
+        visible: game ? game.favorite : false
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: vpx(-5)

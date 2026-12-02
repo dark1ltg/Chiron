@@ -20,13 +20,29 @@ import QtMultimedia 5.9
 
 
 Item {
+    id: root
     property var game
+
+    readonly property bool shouldPlayVideo: Qt.application.active && visible
 
     onGameChanged: {
         videoPreview.state = "";
         videoPreview.stop();
         videoPreview.playlist.clear();
-        videoDelay.restart();
+        if (shouldPlayVideo)
+            videoDelay.restart();
+    }
+
+    onShouldPlayVideoChanged: {
+        if (!shouldPlayVideo) {
+            videoDelay.stop();
+            if (videoPreview.playbackState === MediaPlayer.PlayingState)
+                videoPreview.pause();
+        } else if (videoPreview.playlist.itemCount > 0) {
+            videoPreview.play();
+        } else if (game && game.assets.videos.length > 0) {
+            videoDelay.restart();
+        }
     }
 
     // a small delay to avoid loading videos during scrolling
@@ -34,7 +50,7 @@ Item {
         id: videoDelay
         interval: 300
         onTriggered: {
-            if (game && game.assets.videos.length > 0) {
+            if (root.shouldPlayVideo && game && game.assets.videos.length > 0) {
                 for (var i = 0; i < game.assets.videos.length; i++)
                     videoPreview.playlist.addItem(game.assets.videos[i]);
 

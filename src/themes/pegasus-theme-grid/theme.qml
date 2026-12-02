@@ -85,7 +85,7 @@ FocusScope {
         anchors.right: parent.right
 
         baseCollection: topbar.currentCollection
-        originalModel: topbar.currentCollection.games
+        originalModel: topbar.currentCollection ? topbar.currentCollection.games : null
         filteredModel: filteredGames
         onDetailsRequested: gamepreview.focus = true
         onLaunchRequested: launchGame()
@@ -114,7 +114,7 @@ FocusScope {
     }
     SortFilterProxyModel {
         id: filteredGames
-        sourceModel: topbar.currentCollection.games
+        sourceModel: topbar.currentCollection ? topbar.currentCollection.games : null
         filters: [
             RegExpFilter {
                 roleName: "title"
@@ -167,9 +167,10 @@ FocusScope {
     }
 
     function launchGame() {
-        if (gamegrid.currentGame.missing)
+        if (!gamegrid.currentGame || gamegrid.currentGame.missing)
             return;
-        api.memory.set('collection', topbar.currentCollection.name);
+        if (topbar.currentCollection)
+            api.memory.set('collection', topbar.currentCollection.name);
         api.memory.set('game', gamegrid.currentGame.title);
         gamegrid.currentGame.launch();
     }

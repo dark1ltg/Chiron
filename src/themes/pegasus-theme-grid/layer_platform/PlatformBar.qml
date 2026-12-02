@@ -19,9 +19,10 @@ import QtQuick 2.0
 import "qrc:/qmlutils" as PegasusUtils
 
 Rectangle {
+    id: platformBar
     property alias model: platformPath.model
     property alias currentIndex: platformPath.currentIndex
-    readonly property var currentCollection: model.get(currentIndex)
+    readonly property var currentCollection: (model && model.count > 0) ? model.get(currentIndex) : null
 
     color: "#333"
     height: vpx(54)
@@ -42,15 +43,15 @@ Rectangle {
             startY: vpx(36)
             PathAttribute { name: "itemZ"; value: 201 }
 
-            PathLine { x: parent.width * 0.2; y: vpx(36) }
+            PathLine { x: platformBar.width * 0.2; y: vpx(36) }
             PathPercent { value: 0.04 }
             PathAttribute { name: "itemZ"; value: 200 }
 
-            PathLine { x: parent.width * 0.23; y: vpx(18) }
+            PathLine { x: platformBar.width * 0.23; y: vpx(18) }
             PathPercent { value: 0.08 }
             PathAttribute { name: "itemZ"; value: 199 }
 
-            PathLine { x: parent.width * 0.7; y: vpx(18) }
+            PathLine { x: platformBar.width * 0.7; y: vpx(18) }
             PathPercent { value: 1 }
             PathAttribute { name: "itemZ"; value: 0 }
         }
@@ -69,7 +70,7 @@ Rectangle {
             platformShortName: modelData.shortName
             isOnTop: PathView.isCurrentItem
             z: PathView.itemZ
-            width: parent.parent.width * 0.5
+            width: platformBar.width * 0.5
             height: vpx(72)
         }
     }
@@ -78,9 +79,10 @@ Rectangle {
         anchors.fill: parent
         onWheel: {
             wheel.accepted = true;
-            if (wheel.angleDelta.x > 0 || wheel.angleDelta.y > 0)
+            const delta = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.angleDelta.y;
+            if (delta > 0)
                 next();
-            else
+            else if (delta < 0)
                 prev();
         }
     }

@@ -33,9 +33,9 @@ FocusScope {
     property alias currentIndex: grid.currentIndex
     readonly property var currentGame: {
         // BUG/FIXME: SortFilterProxyModel returns an 'Object {}' instead of null/undefined
-        const src_idx = grid.count
-            ? filteredModel.mapToSource(grid.currentIndex)
-            : -1;
+        if (!originalModel || !filteredModel || grid.count <= 0)
+            return null;
+        const src_idx = filteredModel.mapToSource(grid.currentIndex);
         return originalModel.get(src_idx);
     }
 
@@ -66,6 +66,8 @@ FocusScope {
 
             if (api.keys.isPageUp(event) || api.keys.isPageDown(event)) {
                 event.accepted = true;
+                if (!model || model.count <= 0 || cellHeight <= 0)
+                    return;
                 var rows_to_skip = Math.max(1, Math.round(grid.height / cellHeight));
                 var games_to_skip = rows_to_skip * columnCount;
                 if (api.keys.isPageUp(event))
@@ -99,6 +101,8 @@ FocusScope {
         property real cellHeightRatio: 0.5
 
         function update_cell_height_ratio(img_w, img_h) {
+            if (img_w <= 0 || img_h <= 0)
+                return;
             cellHeightRatio = Math.min(Math.max(cellHeightRatio, img_h / img_w), 1.5);
         }
 
@@ -119,20 +123,22 @@ FocusScope {
         highlightMoveDuration: 0
 
         delegate: GameGridItem {
-            width: GridView.view.cellWidth
-            height: GridView.view.cellHeight
+            width: GridView.view ? GridView.view.cellWidth : 0
+            height: GridView.view ? GridView.view.cellHeight : 0
             selected: GridView.isCurrentItem
 
             collection: root.baseCollection
             game: modelData
 
-            onClicked: GridView.view.currentIndex = index
+            onClicked: if (GridView.view) GridView.view.currentIndex = index
             onDoubleClicked: {
-                GridView.view.currentIndex = index;
+                if (GridView.view)
+                    GridView.view.currentIndex = index;
                 root.detailsRequested();
             }
             Keys.onPressed: {
                 if (api.keys.isAccept(event) && !event.isAutoRepeat) {
+                    event.accepted = true;
                     root.launchRequested();
                 }
             }
@@ -140,7 +146,7 @@ FocusScope {
             onImageLoaded: {
                 if (grid.currentRecalcs < grid.maxRecalcs) {
                     grid.currentRecalcs++;
-                    grid.update_cell_height_ratio(imageWidth, imageHeight);
+                    grid.update_cell_height_ratio(imgWidth, imgHeight);
                 }
             }
         }

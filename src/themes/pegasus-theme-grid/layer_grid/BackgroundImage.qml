@@ -19,11 +19,14 @@ import QtQuick 2.0
 import QtGraphicalEffects 1.0
 
 Item {
+    id: root
     property var game
 
     visible: game
 
-    readonly property double currentMaxOpacity: game && game.assets.background && 1.0 || 0.35
+    readonly property double nextMaxOpacity: (game && game.assets.background) ? 1.0 : 0.35
+    property double maxOpacityA: 0.35
+    property double maxOpacityB: 0.35
     readonly property string currentSource: {
         if (!game)
             return "";
@@ -35,7 +38,7 @@ Item {
 
     states: State {
         name: "alt"
-        PropertyChanges { target: imgA; opacity: currentMaxOpacity }
+        PropertyChanges { target: imgA; opacity: root.maxOpacityA }
         PropertyChanges { target: imgB; opacity: 0 }
     }
     transitions: Transition {
@@ -46,12 +49,14 @@ Item {
         id: delay
         interval: 200
         onTriggered: {
-            if (state == "") {
-                imgA.source = currentSource;
-                state = "alt";
+            if (root.state == "") {
+                root.maxOpacityA = root.nextMaxOpacity;
+                imgA.source = root.currentSource;
+                root.state = "alt";
             } else {
-                imgB.source = currentSource;
-                state = "";
+                root.maxOpacityB = root.nextMaxOpacity;
+                imgB.source = root.currentSource;
+                root.state = "";
             }
         }
     }
@@ -70,7 +75,7 @@ Item {
     Image {
         id: imgB
         anchors.fill: parent
-        opacity: currentMaxOpacity
+        opacity: root.maxOpacityB
         visible: opacity > 0 && source
 
         sourceSize { width: 512; height: 512 }

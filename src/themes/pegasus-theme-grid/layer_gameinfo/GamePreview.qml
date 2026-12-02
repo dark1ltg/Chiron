@@ -131,7 +131,7 @@ FocusScope {
         Transition {
             from: "open"
             onRunningChanged: {
-                if (!running)
+                if (!running && root.state !== "open")
                     root.renderLeftside = false;
             }
             AnchorAnimation { duration: 300; easing.type: Easing.OutCubic }

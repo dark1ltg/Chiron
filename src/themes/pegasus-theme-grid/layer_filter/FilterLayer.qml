@@ -64,6 +64,7 @@ FocusScope {
 
         MouseArea {
             anchors.fill: parent
+            z: -1
             enabled: panel.visible
         }
     }
@@ -92,7 +93,7 @@ FocusScope {
         Transition {
             from: "open"
             onRunningChanged: {
-                if (!running)
+                if (!running && root.state !== "open")
                     panel.visible = false;
             }
             AnchorAnimation { duration: 300; easing.type: Easing.OutCubic }
