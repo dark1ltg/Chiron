@@ -27,6 +27,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QtConcurrent/QtConcurrent>
 
@@ -124,18 +125,23 @@ void Favorites::start_processing()
         emit startedWriting();
 
         while (true) {
-            QFile db_file(m_db_path);
-            if (!db_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                Log::error(display_name(), LOGMSG("Could not open `%1` for writing, favorites are not saved")
-                    .arg(m_db_path));
-                break;
+            // QSaveFile keeps the previous list intact if writing fails midway
+            QSaveFile db_file(m_db_path);
+            bool written = db_file.open(QIODevice::WriteOnly | QIODevice::Text);
+            if (written) {
+                QTextStream db_stream(&db_file);
+                db_stream.setCodec("UTF-8");
+
+                for (const QString& fav : qAsConst(m_active_task))
+                    db_stream << fav << '\n';
+
+                db_stream.flush();
+                written = db_stream.status() == QTextStream::Ok && db_file.commit();
             }
-
-            QTextStream db_stream(&db_file);
-            db_stream.setCodec("UTF-8");
-
-            for (const QString& fav : qAsConst(m_active_task))
-                db_stream << fav << Qt::endl;
+            if (!written) {
+                Log::error(display_name(), LOGMSG("Could not write `%1`, favorites are not saved")
+                    .arg(m_db_path));
+            }
 
             QMutexLocker lock(&m_task_guard);
             m_active_task.clear();

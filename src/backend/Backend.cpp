@@ -271,6 +271,12 @@ void Backend::start()
 
 void Backend::onScanRequested(const bool force_refresh)
 {
+    // the running scan owns the result vectors and the provider state
+    if (m_providerman->isRunning()) {
+        Log::warning(LOGMSG("A game list scan is already in progress, ignoring the reload request"));
+        return;
+    }
+
     m_api_public->clearGameData();
     m_providerman->run(force_refresh);
 }

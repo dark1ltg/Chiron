@@ -471,11 +471,13 @@ bool GameDataCache::load(
             const QJsonObject file_obj = file_value.toObject();
             const QString uri = file_obj.value(QStringLiteral("uri")).toString();
             const QString path = file_obj.value(QStringLiteral("path")).toString();
+            // URI games (steam:, lutris:, ...) also have a non-empty path, so the URI
+            // must win or favorites/playtime lookups by URI break after a restore.
             model::GameFile* game_file = nullptr;
-            if (!path.isEmpty())
-                game_file = sctx.game_add_filepath(*game, path);
-            else if (!uri.isEmpty())
+            if (!uri.isEmpty())
                 game_file = sctx.game_add_uri(*game, uri);
+            else if (!path.isEmpty())
+                game_file = sctx.game_add_filepath(*game, path);
 
             if (game_file)
                 game_file->setName(file_obj.value(QStringLiteral("name")).toString());
