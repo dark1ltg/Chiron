@@ -5,6 +5,7 @@ SUBDIRS += \
     pegasus_media \
     emulationstation \
     favorites \
+    gamedatacache \
     logiqx \
     playtime \
 
