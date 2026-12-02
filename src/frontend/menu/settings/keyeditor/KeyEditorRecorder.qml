@@ -43,6 +43,7 @@ FocusScope {
     }
 
     Keys.onPressed: {
+        event.accepted = true;
         if (event.isAutoRepeat)
             return;
 
@@ -55,7 +56,6 @@ FocusScope {
             Internal.settings.keyEditor.addKey(eventId, event);
 
         triggerClose();
-        event.accepted = true;
     }
 
 

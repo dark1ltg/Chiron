@@ -71,6 +71,7 @@ FocusScope {
         function onClose() {
             main.focus = true;
             root.state = "";
+            modal.source = "";
         }
     }
 
@@ -130,7 +131,7 @@ FocusScope {
                 duration: 400
                 easing { type: Easing.Bezier; bezierCurve: bezierSharp }
             }
-            onRunningChanged: if (!running) subscreen.source = ""
+            onRunningChanged: if (!running && root.state === "") subscreen.source = ""
         }
     ]
 }

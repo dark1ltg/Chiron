@@ -38,6 +38,12 @@ MenuScreen {
         onSwipeRight: root.close()
     }
 
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        onClicked: root.close()
+    }
+
 
     Flickable {
         width: content.width
@@ -53,10 +59,19 @@ MenuScreen {
         focus: true
         Keys.onUpPressed: if (0 < contentY) flick(0, 500)
         Keys.onDownPressed: if (contentY < maxContentY) flick(0, -500)
+        Keys.onPressed: {
+            if (api.keys.isPageUp(event)) {
+                event.accepted = true;
+                contentY = Math.max(0, contentY - height * 0.8);
+            } else if (api.keys.isPageDown(event)) {
+                event.accepted = true;
+                contentY = Math.min(maxContentY, contentY + height * 0.8);
+            }
+        }
 
         Column {
             id: content
-            width: vpx(800)
+            width: Math.min(vpx(800), root.width - bodyFontSize * 2)
 
             Column {
                 id: about

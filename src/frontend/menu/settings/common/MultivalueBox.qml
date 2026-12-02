@@ -115,19 +115,6 @@ FocusScope {
 
                 snapMode: ListView.SnapOneItem
                 highlightMoveDuration: 150
-
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        var new_idx = list.indexAt(mouse.x, list.contentY + mouse.y);
-                        if (new_idx < 0)
-                            return;
-
-                        list.currentIndex = new_idx;
-                        root.select(new_idx);
-                    }
-                    cursorShape: Qt.PointingHandCursor
-                }
             }
         }
 
@@ -139,16 +126,20 @@ FocusScope {
         Rectangle {
             readonly property bool highlighted: ListView.isCurrentItem || mouseArea.containsMouse
 
-            width: ListView.view.width
+            width: ListView.view ? ListView.view.width : 0
             height: root.itemHeight
             color: highlighted ? "#dedede" : "#eee"
 
             Text {
                 id: label
 
+                anchors.left: parent.left
+                anchors.leftMargin: vpx(16)
                 anchors.right: parent.right
                 anchors.rightMargin: vpx(24)
                 anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignRight
+                elide: Text.ElideRight
 
                 text: model.name
                 color: "#444"
@@ -160,6 +151,12 @@ FocusScope {
                 id: mouseArea
                 anchors.fill: parent
                 hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    list.currentIndex = index;
+                    root.select(index);
+                    root.triggerClose();
+                }
             }
         }
     }

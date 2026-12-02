@@ -221,8 +221,8 @@ FocusScope {
                     text: modelData.name
                     color: "#eee"
 
-                    width: ListView.view.width
-                    height: ListView.view.height
+                    width: ListView.view ? ListView.view.width : 0
+                    height: ListView.view ? ListView.view.height : 0
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
 
@@ -299,12 +299,15 @@ FocusScope {
                     icon: model.icon
 
                     mapping: { recorder.reeval; fieldView.queryMapping(currentPad, model.field, model.isAxis); }
-                    highlighted: ListView.view.focus && ListView.isCurrentItem
+                    highlighted: ListView.view && ListView.view.focus && ListView.isCurrentItem
 
                     onSelected: {
+                        if (!currentPad)
+                            return;
+                        fieldView.currentIndex = index;
                         recorder.deviceId = currentPad.deviceId;
-                        recorder.deviceField = model.field
-                        recorder.fieldIsAxis = model.isAxis
+                        recorder.deviceField = model.field;
+                        recorder.fieldIsAxis = model.isAxis;
                         recorder.focus = true;
                     }
                 }
@@ -347,6 +350,23 @@ FocusScope {
     }
 
 
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        onClicked: {
+            Internal.gamepad.cancelConfiguration();
+            root.close();
+        }
+    }
+
+    PegasusUtils.HorizontalSwipeArea {
+        anchors.fill: parent
+        onSwipeRight: {
+            Internal.gamepad.cancelConfiguration();
+            root.close();
+        }
+    }
+
     GamepadRecorder {
         id: recorder
 
@@ -356,17 +376,5 @@ FocusScope {
             reeval++;
             contentContainer.focus = true;
         }
-    }
-
-
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.RightButton
-        onClicked: root.close()
-    }
-
-    PegasusUtils.HorizontalSwipeArea {
-        anchors.fill: parent
-        onSwipeRight: root.close()
     }
 }

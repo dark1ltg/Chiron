@@ -32,7 +32,7 @@ Item {
 
     signal selected
 
-    width: ListView.view.width
+    width: ListView.view ? ListView.view.width : 0
     height: vpx(48)
 
 
@@ -99,5 +99,6 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        onClicked: root.selected()
     }
 }

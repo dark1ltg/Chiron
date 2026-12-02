@@ -84,16 +84,19 @@ Window {
             enabled: focus
 
             readonly property url apiThemePath: Internal.settings.themes.currentQmlPath
+            property bool themeLoadFailed: false
 
             function getThemeFile() {
                 if (Internal.scanner.running)
                     return "";
                 if (api.collections.count === 0)
                     return "messages/NoGamesError.qml";
+                if (themeLoadFailed)
+                    return "messages/ThemeError.qml";
 
                 return apiThemePath;
             }
-            onApiThemePathChanged: source = Qt.binding(getThemeFile)
+            onApiThemePathChanged: themeLoadFailed = false
 
             Keys.onPressed: {
                 if (api.keys.isCancel(event) || api.keys.isMenu(event)) {
@@ -101,10 +104,11 @@ Window {
                     mainMenu.focus = true;
                 }
 
-                if (event.key === Qt.Key_F5) {
+                if (event.key === Qt.Key_F5 && !event.isAutoRepeat) {
                     event.accepted = true;
 
                     theme.source = "";
+                    theme.themeLoadFailed = false;
                     Internal.meta.clearQMLCache();
                     theme.source = Qt.binding(getThemeFile);
                 }
@@ -113,8 +117,8 @@ Window {
             source: getThemeFile()
             asynchronous: true
             onStatusChanged: {
-                if (status == Loader.Error)
-                    source = "messages/ThemeError.qml";
+                if (status === Loader.Error && !themeLoadFailed)
+                    themeLoadFailed = true;
             }
             onLoaded: item.focus = focus
             onFocusChanged: if (item) item.focus = focus
@@ -170,31 +174,46 @@ Window {
     Loader {
         id: powerDialog
         anchors.fill: parent
+        enabled: focus
     }
     Connections {
         target: powerDialog.item
-        function onCancel() { content.focus = true; }
+        function onCancel() {
+            content.focus = true;
+            powerDialog.source = "";
+        }
     }
 
 
     Loader {
         id: multifileSelector
         anchors.fill: parent
+        enabled: focus
     }
     Connections {
         target: multifileSelector.item
-        function onAccept() { content.focus = true; }
-        function onCancel() { content.focus = true; }
+        function onAccept() {
+            content.focus = true;
+            multifileSelector.source = "";
+        }
+        function onCancel() {
+            content.focus = true;
+            multifileSelector.source = "";
+        }
     }
 
 
     Loader {
         id: genericMessage
         anchors.fill: parent
+        enabled: focus
     }
     Connections {
         target: genericMessage.item
-        function onClose() { content.focus = true; }
+        function onClose() {
+            content.focus = true;
+            genericMessage.source = "";
+        }
     }
 
 
@@ -206,7 +225,7 @@ Window {
         }
         function onEventLaunchError(msg) {
             genericMessage.setSource("dialogs/GenericOkDialog.qml",
-                { "title": qsTr("Error"), "message": msg });
+                { "title": qsTr("Error") + api.tr, "message": msg });
             genericMessage.focus = true;
         }
     }

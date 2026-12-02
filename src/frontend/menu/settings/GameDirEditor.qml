@@ -175,6 +175,7 @@ FocusScope {
                     color: "#4c5"
                     onPressed: filePicker.focus = true
 
+                    KeyNavigation.left: list
                     KeyNavigation.down: buttonDel
                 }
 
@@ -200,11 +201,14 @@ FocusScope {
         onAccept: {
             list.focus = true;
             root.mSettingsChanged = false;
+            root.selectedIndices = [];
+            root.close();
             Internal.settings.reloadProviders();
         }
         onCancel: {
             list.focus = true;
             root.mSettingsChanged = false;
+            root.selectedIndices = [];
             root.close();
         }
     }

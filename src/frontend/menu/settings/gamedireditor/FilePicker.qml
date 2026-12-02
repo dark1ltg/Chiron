@@ -65,7 +65,7 @@ FocusScope {
 
     Rectangle {
         height: parent.height * 0.9
-        width: height * 1.5
+        width: Math.min(height * 1.5, parent.width * 0.9)
         color: "#444"
         radius: vpx(8)
 
@@ -79,7 +79,7 @@ FocusScope {
         Text {
             id: info
             text: qsTr("Select a collection file below (metadata.pegasus.txt or metadata.txt).\n"
-                     + "The directory of the file will then be added to the list.")
+                     + "The directory of the file will then be added to the list.") + api.tr
             color: "#ee4"
             font.family: globalFonts.sans
             font.pixelSize: vpx(18)
@@ -152,7 +152,7 @@ FocusScope {
             readonly property bool highlighted: ListView.isCurrentItem || mouseArea.containsMouse
 
             color: highlighted ? "#566" : "transparent"
-            width: ListView.view.width
+            width: ListView.view ? ListView.view.width : 0
             height: label.height
 
             function pickItem() {

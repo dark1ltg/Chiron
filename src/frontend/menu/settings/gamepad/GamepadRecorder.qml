@@ -45,8 +45,8 @@ Item {
             Internal.gamepad.configureButton(deviceId, deviceField);
     }
 
-    Keys.onPressed: event.accept = true
-    Keys.onReleased: event.accept = true
+    Keys.onPressed: event.accepted = true
+    Keys.onReleased: event.accepted = true
 
 
     anchors.fill: parent

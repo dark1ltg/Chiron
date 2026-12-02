@@ -31,6 +31,7 @@ FocusScope {
 
     focus: true
     anchors.fill: parent
+    enabled: activeFocus
     visible: shade.opacity > 0
 
     onActiveFocusChanged: state = activeFocus ? "open" : ""
@@ -58,7 +59,7 @@ FocusScope {
     Column {
         id: dialogBox
 
-        width: parent.height * 0.66
+        width: Math.min(parent.height * 0.66, parent.width * 0.9)
         anchors.centerIn: parent
         scale: 0.5
         Behavior on scale { NumberAnimation { duration: 125 } }
@@ -98,7 +99,7 @@ FocusScope {
                 id: entryList
 
                 readonly property int itemHeight: root.textSize * 3
-                readonly property int fullHeight: model.count * itemHeight
+                readonly property int fullHeight: (model ? model.count : 0) * itemHeight
 
                 anchors.fill: parent
                 clip: true
@@ -108,9 +109,9 @@ FocusScope {
                 preferredHighlightBegin: height * 0.5 - itemHeight * 0.5
                 preferredHighlightEnd: height * 0.5 + itemHeight * 0.5
 
-                model: game.files
+                model: game ? game.files : null
                 delegate: Rectangle {
-                    readonly property bool highlighted: ListView.view.focus
+                    readonly property bool highlighted: ListView.view && ListView.view.focus
                         && (ListView.isCurrentItem || mouseArea.containsMouse)
 
                     function launchEntry() {
@@ -132,6 +133,9 @@ FocusScope {
                     Text {
                         id: label
                         anchors.centerIn: parent
+                        width: parent.width - root.textSize * 2
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
                         text: modelData.name
                         color: "#eee"
                         font {

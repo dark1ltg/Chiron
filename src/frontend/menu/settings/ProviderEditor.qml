@@ -65,7 +65,7 @@ FocusScope {
 
     Rectangle {
         height: parent.height * 0.7
-        width: height
+        width: Math.min(height, parent.width * 0.9)
         color: "#444"
 
         radius: vpx(8)
@@ -147,7 +147,7 @@ FocusScope {
 
         FocusScope {
             readonly property int myIndex: index
-            readonly property bool highlighted: ListView.view.focus
+            readonly property bool highlighted: ListView.view && ListView.view.focus
                                                 && (ListView.isCurrentItem || mouseArea.containsMouse)
 
             width: parent.width
@@ -213,6 +213,7 @@ FocusScope {
         onAccept: {
             list.focus = true;
             root.mSettingsChanged = false;
+            root.close();
             Internal.settings.reloadProviders();
         }
         onCancel: {

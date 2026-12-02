@@ -42,7 +42,10 @@ FocusScope {
     visible: shade.opacity > 0
 
     enabled: focus
-    onFocusChanged: if (focus) root.state = "menu";
+    onFocusChanged: if (focus) {
+        menuPanel.focus = true;
+        root.state = "menu";
+    }
 
 
     Rectangle {
@@ -163,7 +166,7 @@ FocusScope {
                 duration: 200
                 easing { type: Easing.Bezier; bezierCurve: bezierSharp }
             }
-            onRunningChanged: if (!running) subscreen.source = ""
+            onRunningChanged: if (!running && root.state === "") subscreen.source = ""
         },
         Transition {
             from: "menu"; to: "sub"

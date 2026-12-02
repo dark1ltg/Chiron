@@ -32,6 +32,7 @@ FocusScope {
     signal cancel()
 
     anchors.fill: parent
+    enabled: activeFocus
     visible: shade.opacity > 0
 
     onActiveFocusChanged: {
@@ -63,7 +64,7 @@ FocusScope {
     Column {
         id: dialogBox
 
-        width: parent.height * 0.66
+        width: Math.min(parent.height * 0.66, parent.width * 0.9)
         anchors.centerIn: parent
         scale: 0.5
 
@@ -138,7 +139,7 @@ FocusScope {
         // button row
         Row {
             width: parent.width
-            height: root.textSize * 2
+            height: root.textSize * 2.25
 
             Rectangle {
                 id: okButton
@@ -147,6 +148,7 @@ FocusScope {
                 height: root.textSize * 2.25
                 color: (focus || okMouseArea.containsMouse) ? "#3c4" : "#666"
 
+                KeyNavigation.right: cancelButton
                 Keys.onPressed: {
                     if (api.keys.isAccept(event) && !event.isAutoRepeat) {
                         event.accepted = true;

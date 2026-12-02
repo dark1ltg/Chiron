@@ -27,7 +27,7 @@ FocusScope {
     signal newKey(int eventId)
     signal delKey(int eventId, int keyCode)
 
-    readonly property bool parentFocus: ListView.view.focus
+    readonly property bool parentFocus: ListView.view ? ListView.view.focus : false
     readonly property int textSize: vpx(18)
     readonly property int textBoxHeight: textSize * 2
     readonly property var entries: [{
@@ -59,7 +59,7 @@ FocusScope {
             keys: api.keys.menu,
         }]
 
-    width: ListView.view.width
+    width: ListView.view ? ListView.view.width : 0
     height: childrenRect.height
 
     function updateFocus() {
@@ -129,7 +129,7 @@ FocusScope {
 
         FocusScope {
             id: keyButton
-            width: ListView.view.width
+            width: ListView.view ? ListView.view.width : 0
             height: root.textBoxHeight
 
             onFocusChanged: editBtn.focus = true // do not remember relative focus

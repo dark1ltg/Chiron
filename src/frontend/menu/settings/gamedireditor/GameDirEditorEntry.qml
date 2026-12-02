@@ -21,7 +21,7 @@ import QtQuick 2.6
 Rectangle {
     id: root
 
-    readonly property bool highlighted: ListView.view.focus
+    readonly property bool highlighted: ListView.view && ListView.view.focus
                                         && (ListView.isCurrentItem || mouseArea.containsMouse)
     property bool selected: false
 

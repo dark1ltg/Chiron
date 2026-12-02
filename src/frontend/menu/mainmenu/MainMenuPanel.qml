@@ -115,8 +115,11 @@ FocusScope {
                 && [mbQuitShutdown, mbQuitSuspend, mbQuitReboot, mbQuitExit].some(e => e.callable);
 
             Component.onCompleted: {
-                if (!callable)
+                if (!callable) {
+                    if (!mbQuickExit.callable)
+                        mbHelp.focus = true;
                     return;
+                }
                 const first_callable = [mbQuitShutdown, mbQuitSuspend, mbQuitReboot, mbQuitExit].find(e => e.callable);
                 if (first_callable) {
                     first_callable.focus = true;

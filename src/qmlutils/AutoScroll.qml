@@ -46,6 +46,9 @@ Flickable {
         scrollAnimGroup.stop();
         contentY = 0;
 
+        if (!visible || targetY <= 0 || pixelsPerSecond <= 0)
+            return;
+
         // the parameters of the sub-animations can't be properly
         // changed by regular binding while the group is running
         animScrollDown.to = targetY;
@@ -58,13 +61,14 @@ Flickable {
     onTargetYChanged: recalcAnimation()
     onScrollWaitDurationChanged: recalcAnimation()
     onPixelsPerSecondChanged: recalcAnimation()
+    onVisibleChanged: visible ? recalcAnimation() : scrollAnimGroup.stop()
 
     // cancel the animation on user interaction
     onMovementStarted: scrollAnimGroup.stop()
 
     SequentialAnimation {
         id: scrollAnimGroup
-        running: true
+        running: false
         loops: Animation.Infinite
 
         PauseAnimation {

@@ -31,6 +31,7 @@ FocusScope {
     signal close()
 
     anchors.fill: parent
+    enabled: activeFocus
     visible: shade.opacity > 0
 
     focus: true
@@ -59,7 +60,7 @@ FocusScope {
     Column {
         id: dialogBox
 
-        width: parent.height * 0.8
+        width: Math.min(parent.height * 0.8, parent.width * 0.9)
         anchors.centerIn: parent
         scale: 0.5
 
