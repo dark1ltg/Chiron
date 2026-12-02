@@ -33,29 +33,40 @@
 
 
 namespace {
-bool apply_json(model::Game& game, const QJsonDocument& json)
+enum class ApplyResult {
+    Invalid,
+    NotFound,
+    Applied,
+};
+
+ApplyResult apply_json(const QString& appid, model::Game& game, const QJsonDocument& json)
 {
     using QL1 = QLatin1String;
 
 
     if (json.isNull())
-        return false;
+        return ApplyResult::Invalid;
 
     const auto json_root = json.object();
     if (json_root.isEmpty())
-        return false;
+        return ApplyResult::Invalid;
 
-    const auto app_entry = json_root.begin().value().toObject();
+    const auto app_entry = (!appid.isEmpty() && json_root.contains(appid))
+        ? json_root[appid].toObject()
+        : json_root.begin().value().toObject();
     if (app_entry.isEmpty())
-        return false;
+        return ApplyResult::Invalid;
+
+    if (!app_entry.contains(QL1("success")))
+        return ApplyResult::Invalid;
 
     const bool app_success = app_entry[QL1("success")].toBool();
     if (!app_success)
-        return false;
+        return ApplyResult::NotFound;
 
     const auto app_data = app_entry[QL1("data")].toObject();
     if (app_data.isEmpty())
-        return false;
+        return ApplyResult::Invalid;
 
     // now the actual field reading
 
@@ -65,8 +76,8 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
     if (!title.isEmpty())
         game.setTitle(title);
 
-    game.setSummary(app_data[QL1("short_description")].toString())
-        .setDescription(app_data[QL1("about_the_game")].toString());
+    game.setSummary(providers::html_to_plain_text(app_data[QL1("short_description")].toString()))
+        .setDescription(providers::html_to_plain_text(app_data[QL1("about_the_game")].toString()));
 
     const auto reldate_obj = app_data[QL1("release_date")].toObject();
     if (!reldate_obj.isEmpty()) {
@@ -112,7 +123,7 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
     for (const auto& arr_entry : genre_arr) {
         const auto genre_obj = arr_entry.toObject();
         if (genre_obj.isEmpty())
-            break; // assume the rest will fail too
+            continue;
 
         const QString genre = genre_obj[QL1("description")].toString();
         if (!genre.isEmpty())
@@ -123,7 +134,7 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
     for (const auto& arr_entry : category_arr) {
         const auto cat_obj = arr_entry.toObject();
         if (cat_obj.isEmpty())
-            break; // assume the rest will fail too
+            continue;
 
         const QString category = cat_obj[QL1("description")].toString();
         if (!category.isEmpty())
@@ -138,7 +149,7 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
     for (const auto& arr_entry : screenshots_arr) {
         const auto screenshot_obj = arr_entry.toObject();
         if (screenshot_obj.isEmpty())
-            break; // assume the rest will fail too
+            continue;
 
         const QString thumb_path = screenshot_obj[QL1("path_thumbnail")].toString();
         if (!thumb_path.isEmpty())
@@ -149,18 +160,22 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
     for (const auto& arr_entry : movies_arr) {
         const auto movie_obj = arr_entry.toObject();
         if (movie_obj.isEmpty())
-            break;
-
-        const auto webm_obj = movie_obj[QL1("webm")].toObject();
-        if (webm_obj.isEmpty())
             continue;
 
-        const QString p480_path = webm_obj[QL1("480")].toString();
-        if (!p480_path.isEmpty())
-            assets.add_uri(AssetType::VIDEO, p480_path);
+        const auto webm_obj = movie_obj[QL1("webm")].toObject();
+        const auto mp4_obj = movie_obj[QL1("mp4")].toObject();
+        QString video_path = webm_obj[QL1("480")].toString();
+        if (video_path.isEmpty())
+            video_path = mp4_obj[QL1("480")].toString();
+        if (video_path.isEmpty())
+            video_path = webm_obj[QL1("max")].toString();
+        if (video_path.isEmpty())
+            video_path = mp4_obj[QL1("max")].toString();
+        if (!video_path.isEmpty())
+            assets.add_uri(AssetType::VIDEO, video_path);
     }
 
-    return true;
+    return ApplyResult::Applied;
 }
 } // namespace
 
@@ -176,11 +191,14 @@ Metadata::Metadata(QString log_tag)
 bool Metadata::fill_from_cache(const QString& appid, model::Game& game) const
 {
     const auto json = providers::read_json_from_cache(m_log_tag, m_json_cache_dir, appid);
-    const bool json_success = apply_json(game, json);
-    if (!json_success)
-        providers::delete_cached_json(m_log_tag, m_json_cache_dir, appid);
+    const ApplyResult result = apply_json(appid, game, json);
+    if (result == ApplyResult::Invalid) {
+        if (!json.isNull())
+            providers::delete_cached_json(m_log_tag, m_json_cache_dir, appid);
+        return false;
+    }
 
-    return json_success;
+    return true;
 }
 
 void Metadata::fill_from_network(const QString& appid, model::Game& game, SearchContext& sctx) const
@@ -211,8 +229,8 @@ void Metadata::fill_from_network(const QString& appid, model::Game& game, Search
             return;
         }
 
-        const bool success = apply_json(*game_ptr, json);
-        if (success)
+        const ApplyResult result = apply_json(appid, *game_ptr, json);
+        if (result != ApplyResult::Invalid)
             providers::cache_json(log_tag, json_cache_dir, appid, json.toJson(QJsonDocument::Compact));
     });
 }

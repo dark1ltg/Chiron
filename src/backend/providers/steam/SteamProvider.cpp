@@ -26,6 +26,8 @@
 #include "utils/StdHelpers.h"
 
 #include <QDir>
+#include <QFileInfo>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringBuilder>
@@ -33,45 +35,74 @@
 
 
 namespace {
-QString find_steam_datadir()
+struct SteamInstallation {
+    QString datadir;
+    QString steam_call;
+};
+
+std::vector<SteamInstallation> find_steam_installations()
 {
-    std::vector<QString> possible_dirs;
+    std::vector<SteamInstallation> candidates;
 
 #ifdef Q_OS_WIN
     const QSettings reg_base(QStringLiteral("HKEY_CURRENT_USER\\Software\\Valve\\Steam"), QSettings::NativeFormat);
     const QString reg_value = reg_base.value(QLatin1String("SteamPath")).toString();
     if (!reg_value.isEmpty())
-        possible_dirs.emplace_back(reg_value + QChar('/'));
+        candidates.push_back({ reg_value + QChar('/'), providers::find_steam_call() });
 #endif
 
 #ifdef Q_OS_LINUX
-    // Linux: Prefer Flatpak-Steam if available
-    possible_dirs.emplace_back(providers::steam_flatpak_data_dir());
+    const QString flatpak_pkg = QStringLiteral("com.valvesoftware.Steam");
+    if (providers::is_flatpak_app_installed(flatpak_pkg)) {
+        candidates.push_back({
+            providers::steam_flatpak_data_dir(),
+            QStringLiteral("flatpak run ") + flatpak_pkg,
+        });
+    }
 #endif // linux
 
 #ifdef Q_OS_UNIX
+    const QString native_call =
+#ifdef Q_OS_MACOS
+        QStringLiteral("open -a Steam --args");
+#else
+        QStringLiteral("steam");
+#endif
     // Linux: ~/.local/share/Steam
     // macOS: ~/Library/Application Support/Steam
     const QStringList std_paths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
     for (const QString& dir : std_paths)
-        possible_dirs.emplace_back(dir + QLatin1String("/Steam/"));
+        candidates.push_back({ dir + QLatin1String("/Steam/"), native_call });
 
 #ifdef Q_OS_LINUX
     // in addition on Linux, ~/.steam/steam
-    possible_dirs.emplace_back(paths::homePath() + QLatin1String("/.steam/steam/"));
+    candidates.push_back({ paths::homePath() + QLatin1String("/.steam/steam/"), native_call });
 #endif // linux
 #endif // unix
 
-    for (const QString& dir_path : possible_dirs) {
-        if (QFileInfo::exists(dir_path + QLatin1String("steamapps")))
-            return dir_path;
-    }
-    for (const QString& dir_path : possible_dirs) {
-        if (QFileInfo::exists(dir_path))
-            return dir_path;
+    std::vector<SteamInstallation> result;
+    QSet<QString> seen_canonical;
+    auto consider = [&](const SteamInstallation& inst, const bool require_steamapps) {
+        if (!QFileInfo::exists(inst.datadir))
+            return;
+        if (require_steamapps && !QFileInfo::exists(inst.datadir + QLatin1String("steamapps")))
+            return;
+        const QString canonical = QFileInfo(inst.datadir).canonicalFilePath();
+        const QString key = canonical.isEmpty() ? QDir::cleanPath(inst.datadir) : canonical;
+        if (seen_canonical.contains(key))
+            return;
+        seen_canonical.insert(key);
+        result.push_back(inst);
+    };
+
+    for (const SteamInstallation& inst : candidates)
+        consider(inst, /*require_steamapps=*/true);
+    if (result.empty()) {
+        for (const SteamInstallation& inst : candidates)
+            consider(inst, /*require_steamapps=*/false);
     }
 
-    return {};
+    return result;
 }
 
 void find_installdirs_in_vdf(
@@ -89,7 +120,7 @@ void find_installdirs_in_vdf(
     std::vector<QRegularExpression> entry_regexes;
     entry_regexes.reserve(entry_patterns.size());
     for (const QString& pattern : entry_patterns)
-        entry_regexes.emplace_back(pattern);
+        entry_regexes.emplace_back(pattern, QRegularExpression::CaseInsensitiveOption);
 
     QTextStream stream(&vdf);
     stream.setCodec("UTF-8");
@@ -100,6 +131,8 @@ void find_installdirs_in_vdf(
             const auto match = entry_regex.match(line);
             if (match.hasMatch()) {
                 QString base_path = match.captured(1);
+                if (!base_path.contains(QChar('/')) && !base_path.contains(QChar('\\')))
+                    continue;
                 base_path.replace(QLatin1String("\\\\"), QLatin1String("/"));
                 QString path = QDir::cleanPath(base_path) % QLatin1String("/steamapps/");
                 installdirs.emplace_back(std::move(path));
@@ -121,16 +154,30 @@ std::vector<QString> find_steam_installdirs(const QString& log_tag, const QStrin
     };
     find_installdirs_in_vdf(log_tag, config_path, config_pattern, installdirs);
 
-    const QString folderlist_path = installdirs.front() + QLatin1String("libraryfolders.vdf");
     const std::vector<QString> folderlist_patterns {
-        QStringLiteral(R""("[1-7]"\s+"([^"]+)")""),
+        QStringLiteral(R""("\d+"\s+"([^"]+)")""),
         QStringLiteral(R""("path"\s+"([^"]+)")""),
     };
-    find_installdirs_in_vdf(log_tag, folderlist_path, folderlist_patterns, installdirs);
+    // Modern Steam clients write config/libraryfolders.vdf as primary;
+    // older clients use steamapps/libraryfolders.vdf.
+    find_installdirs_in_vdf(log_tag, steam_datadir + QLatin1String("config/libraryfolders.vdf"), folderlist_patterns, installdirs);
+    find_installdirs_in_vdf(log_tag, installdirs.front() + QLatin1String("libraryfolders.vdf"), folderlist_patterns, installdirs);
 
-    VEC_REMOVE_DUPLICATES(installdirs);
-    VEC_REMOVE_IF(installdirs, [](const QString& path) { return !QFileInfo::exists(path); });
-    return installdirs;
+    std::vector<QString> unique_dirs;
+    unique_dirs.reserve(installdirs.size());
+    QSet<QString> seen_canonical;
+    for (const QString& path : installdirs) {
+        const QFileInfo fi(path);
+        if (!fi.exists() || !fi.isDir())
+            continue;
+        const QString canonical = fi.canonicalFilePath();
+        const QString key = canonical.isEmpty() ? QDir::cleanPath(path) : canonical;
+        if (seen_canonical.contains(key))
+            continue;
+        seen_canonical.insert(key);
+        unique_dirs.emplace_back(path);
+    }
+    return unique_dirs;
 }
 
 void fill_metadata_from_cache(HashMap<QString, model::Game*>& appid_game_map, const providers::steam::Metadata& metahelper)
@@ -182,20 +229,32 @@ SteamProvider::SteamProvider(QObject* parent)
 
 Provider& SteamProvider::run(SearchContext& sctx)
 {
-    const QString steam_call = providers::find_steam_call();
-    Q_ASSERT(!steam_call.isEmpty());
-
-
-    const QString steamdir_path = find_steam_datadir();
-    if (steamdir_path.isEmpty()) {
+    const std::vector<SteamInstallation> installations = find_steam_installations();
+    if (installations.empty()) {
         Log::info(display_name(), LOGMSG("No installation found"));
         return *this;
     }
 
-    Log::info(display_name(), LOGMSG("Found installation at `%1`").arg(steamdir_path));
+    struct ScannedDir {
+        QString installdir;
+        QString steam_call;
+    };
+    std::vector<ScannedDir> scan_targets;
+    QSet<QString> seen_dirs;
 
-    std::vector<QString> installdirs = find_steam_installdirs(display_name(), steamdir_path);
-    if (installdirs.empty()) {
+    for (const SteamInstallation& inst : installations) {
+        Log::info(display_name(), LOGMSG("Found installation at `%1`").arg(inst.datadir));
+        for (QString& dir : find_steam_installdirs(display_name(), inst.datadir)) {
+            const QString canonical = QFileInfo(dir).canonicalFilePath();
+            const QString key = canonical.isEmpty() ? QDir::cleanPath(dir) : canonical;
+            if (seen_dirs.contains(key))
+                continue;
+            seen_dirs.insert(key);
+            scan_targets.push_back({ std::move(dir), inst.steam_call });
+        }
+    }
+
+    if (scan_targets.empty()) {
         Log::warning(display_name(), LOGMSG("No game directories found"));
         return *this;
     }
@@ -203,14 +262,14 @@ Provider& SteamProvider::run(SearchContext& sctx)
 
     model::Collection& collection = *sctx.get_or_create_collection(QStringLiteral("Steam"));
 
-    const float progress_step = 1.f / installdirs.size();
+    const float progress_step = 1.f / scan_targets.size();
     float progress = 0.f;
 
     const Gamelist gamehelper(display_name());
 
     HashMap<QString, model::Game*> appid_game_map;
-    for (const QString& installdir : installdirs) {
-        HashMap<QString, model::Game*> local_games = gamehelper.find_in(steam_call, installdir, collection, sctx);
+    for (const ScannedDir& target : scan_targets) {
+        HashMap<QString, model::Game*> local_games = gamehelper.find_in(target.steam_call, target.installdir, collection, sctx);
 
         appid_game_map.insert(
             std::make_move_iterator(local_games.begin()),

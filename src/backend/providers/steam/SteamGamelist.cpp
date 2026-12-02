@@ -57,7 +57,8 @@ Gamelist::Gamelist(QString log_tag)
           QLatin1String("appmanifest_1161040.acf"), // Proton BattlEye Runtime
     }
     , m_rx_acf_appid(QStringLiteral(R""("appid"\s+"(\d+)")""), QRegularExpression::CaseInsensitiveOption)
-    , m_rx_acf_title(QStringLiteral(R""("name"\s+"([^"]+)")""))
+    , m_rx_acf_title(QStringLiteral(R""("name"\s+"((?:\\.|[^"\\])*)")""), QRegularExpression::CaseInsensitiveOption)
+    , m_rx_acf_stateflags(QStringLiteral(R""("StateFlags"\s+"(\d+)")""), QRegularExpression::CaseInsensitiveOption)
 {}
 
 std::pair<QString, QString> Gamelist::read_manifest_file(const QString& manifest_path) const
@@ -70,24 +71,71 @@ std::pair<QString, QString> Gamelist::read_manifest_file(const QString& manifest
 
     QString appid;
     QString title;
+    bool has_state_flags = false;
+    int state_flags = 0;
 
     QTextStream stream(&manifest);
     stream.setCodec("UTF-8");
 
-    while (!stream.atEnd() && (appid.isEmpty() || title.isEmpty())) {
-        const QString line = stream.readLine();
+    int brace_depth = 0;
+    while (!stream.atEnd()) {
+        const QString line = stream.readLine().trimmed();
 
-        const auto appid_match = m_rx_acf_appid.match(line);
-        if (appid_match.hasMatch()) {
-            appid = appid_match.captured(1);
-            continue;
+        if (brace_depth == 1) {
+            if (appid.isEmpty()) {
+                const auto appid_match = m_rx_acf_appid.match(line);
+                if (appid_match.hasMatch())
+                    appid = appid_match.captured(1);
+            }
+            if (title.isEmpty()) {
+                const auto title_match = m_rx_acf_title.match(line);
+                if (title_match.hasMatch()) {
+                    title = title_match.captured(1);
+                    title.replace(QLatin1String("\\\""), QLatin1String("\""));
+                    title.replace(QLatin1String("\\\\"), QLatin1String("\\"));
+                }
+            }
+            if (!has_state_flags) {
+                const auto flags_match = m_rx_acf_stateflags.match(line);
+                if (flags_match.hasMatch()) {
+                    bool ok = false;
+                    const int parsed = flags_match.captured(1).toInt(&ok);
+                    if (ok) {
+                        has_state_flags = true;
+                        state_flags = parsed;
+                    }
+                }
+            }
         }
 
-        const auto title_match = m_rx_acf_title.match(line);
-        if (title_match.hasMatch()) {
-            title = title_match.captured(1);
+        // Update VDF nesting depth ignoring braces inside quoted strings.
+        bool in_quotes = false;
+        bool escaped = false;
+        for (const QChar ch : line) {
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (ch == QChar('\\') && in_quotes) {
+                escaped = true;
+                continue;
+            }
+            if (ch == QChar('"')) {
+                in_quotes = !in_quotes;
+                continue;
+            }
+            if (!in_quotes) {
+                if (ch == QChar('{'))
+                    brace_depth++;
+                else if (ch == QChar('}') && brace_depth > 0)
+                    brace_depth--;
+            }
         }
     }
+
+    // Steam StateFlags bit 2 (4) indicates StateFullyInstalled (e.g. 4 = installed, 6 = installed + update queued).
+    if (has_state_flags && (state_flags & 4) == 0)
+        return {};
 
     return { appid, title };
 }
