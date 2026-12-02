@@ -25,6 +25,7 @@
 #include "utils/PathTools.h"
 
 #include <QDirIterator>
+#include <QSet>
 #include <QStringBuilder>
 #include <QUrl>
 
@@ -80,11 +81,19 @@ std::vector<model::ThemeEntry> find_available_themes()
 
     std::vector<model::ThemeEntry> themes;
     themes.reserve(static_cast<size_t>(search_paths.count()));
+    QSet<QString> seen_dirs;
 
     for (auto& path : search_paths) {
         QDirIterator themedir(path, filters, flags);
         while (themedir.hasNext()) {
             const QString basedir = themedir.next() % '/';
+            const QFileInfo basedir_finfo(basedir);
+            const QString canonical = basedir_finfo.canonicalFilePath();
+            const QString dedupe_key = canonical.isEmpty() ? QDir::cleanPath(basedir) : canonical;
+            if (seen_dirs.contains(dedupe_key))
+                continue;
+            seen_dirs.insert(dedupe_key);
+
             const QString meta_path = basedir % META_FILENAME;
             QString qml_path = basedir % QML_FILENAME;
 

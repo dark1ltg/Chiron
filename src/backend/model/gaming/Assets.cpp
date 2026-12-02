@@ -57,9 +57,11 @@ Assets& Assets::add_file(AssetType key, QString path)
 
 Assets& Assets::add_uri(AssetType key, QString url)
 {
-    QStringList& target = m_asset_lists[key];
+    if (url.isEmpty())
+        return *this;
 
-    if (!url.isEmpty() && !target.contains(url))
+    QStringList& target = m_asset_lists[key];
+    if (!target.contains(url))
         target.append(std::move(url));
 
     return *this;

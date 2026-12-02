@@ -64,10 +64,13 @@ void rewrite_gamedircfg(const std::function<void(QTextStream&)>& callback)
 
 void change_mouse_support(bool enabled)
 {
-    if (enabled)
-        QGuiApplication::restoreOverrideCursor();
-    else
+    if (enabled) {
+        while (QGuiApplication::overrideCursor())
+            QGuiApplication::restoreOverrideCursor();
+    }
+    else if (!QGuiApplication::overrideCursor()) {
         QGuiApplication::setOverrideCursor(QCursor(Qt::BlankCursor));
+    }
 }
 
 } // namespace

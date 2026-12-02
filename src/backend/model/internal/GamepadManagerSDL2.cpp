@@ -24,9 +24,11 @@
 #include <QDataStream>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QStringBuilder>
 #include <QTextStream>
 #include <array>
+#include <cstring>
 
 
 namespace {
@@ -100,15 +102,29 @@ bool load_internal_gamepaddb(uint16_t linked_ver)
     return true;
 }
 
+std::string sanitize_sdl_name(const char* const raw_name)
+{
+    if (!raw_name || raw_name[0] == '\0')
+        return "generic";
+    std::string out(raw_name);
+    for (char& ch : out) {
+        if (ch == ',' || ch == '\r' || ch == '\n')
+            ch = ' ';
+    }
+    std::string trimmed = utils::trimmed(out.c_str());
+    return trimmed.empty() ? std::string("generic") : trimmed;
+}
+
 void try_register_default_mapping(int device_idx)
 {
-    std::array<char, GUID_LEN> guid_raw_str;
+    std::array<char, GUID_LEN> guid_raw_str {};
     const SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(device_idx);
     SDL_JoystickGetGUIDString(guid, guid_raw_str.data(), guid_raw_str.size());
 
     // concatenation doesn't work with QLatin1Strings...
     const auto guid_str = QLatin1String(guid_raw_str.data()).trimmed();
-    const auto name = QLatin1String(SDL_JoystickNameForIndex(device_idx));
+    const std::string safe_name = sanitize_sdl_name(SDL_JoystickNameForIndex(device_idx));
+    const QString name = QString::fromStdString(safe_name);
     constexpr auto default_mapping("," // emscripten default
         "a:b0,b:b1,x:b2,y:b3,"
         "dpup:b12,dpdown:b13,dpleft:b14,dpright:b15,"
@@ -298,7 +314,7 @@ void write_mappings(const std::vector<std::string>& mappings)
 {
     const QString db_path = paths::writableConfigDir() + QLatin1String(USERCFG_FILE);
 
-    QFile db_file(db_path);
+    QSaveFile db_file(db_path);
     if (!db_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         Log::error(LOGMSG("SDL: could not open `%1` for writing, gamepad config cannot be saved.")
             .arg(db_path));
@@ -310,6 +326,12 @@ void write_mappings(const std::vector<std::string>& mappings)
 
     for (const std::string& mapping : mappings)
         db_stream << mapping.data() << '\n';
+
+    db_stream.flush();
+    if (db_stream.status() != QTextStream::Ok || !db_file.commit()) {
+        Log::error(LOGMSG("SDL: failed to save gamepad config to `%1`.")
+            .arg(db_path));
+    }
 }
 } // namespace
 
@@ -572,7 +594,7 @@ void GamepadManagerSDL2::fwd_axis_event(SDL_JoystickID instance_id, Uint8 axis, 
         return;
     }
 
-    const double dblval = value / static_cast<double>(std::numeric_limits<Sint16>::max());
+    const double dblval = qBound(-1.0, value / static_cast<double>(std::numeric_limits<Sint16>::max()), 1.0);
     emit axisChanged(instance_id, translate_axis(axis), dblval);
 }
 
@@ -625,8 +647,11 @@ void GamepadManagerSDL2::record_joy_hat_maybe(SDL_JoystickID instance_id, Uint8 
 std::string GamepadManagerSDL2::generate_mapping_for_field(const char* const field, const char* const recording_field,
                                                            const SDL_GameControllerButtonBind& current_bind)
 {
+    if (!field)
+        return {};
+
     // new mapping
-    if (field == recording_field)
+    if (recording_field && std::strcmp(field, recording_field) == 0)
         return std::string(field) + ':' + m_recording.value;
 
     // old mapping
@@ -647,13 +672,15 @@ std::string GamepadManagerSDL2::generate_mapping(int device_id)
 
     std::array<char, GUID_LEN> guid_raw_str {};
     SDL_Joystick* const joystick = SDL_GameControllerGetJoystick(pad_ptr.get());
+    if (!joystick)
+        return {};
     const SDL_JoystickGUID guid = SDL_JoystickGetGUID(joystick);
     SDL_JoystickGetGUIDString(guid, guid_raw_str.data(), guid_raw_str.size());
 
     const char* const raw_name = SDL_GameControllerName(pad_ptr.get());
     std::vector<std::string> list;
         list.emplace_back(utils::trimmed(guid_raw_str.data()));
-        list.emplace_back(raw_name ? raw_name : "generic");
+        list.emplace_back(sanitize_sdl_name(raw_name));
 
     const char* const recording_field = m_recording.is_active()
         ? (m_recording.target_button != GamepadButton::INVALID)
