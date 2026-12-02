@@ -23,6 +23,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
+#include <QMutex>
 #include <QTextStream>
 
 #if defined(Q_OS_ANDROID) && defined(QT_DEBUG)
@@ -202,8 +203,19 @@ void on_qt_message(QtMsgType type, const QMessageLogContext& context, const QStr
 
 std::vector<std::unique_ptr<LogSink>> Log::m_sinks {};
 
+namespace {
+// Logging is called from the scan worker, playtime/favorites writers and the UI thread
+QMutex& log_mutex()
+{
+    static QMutex mutex(QMutex::Recursive);
+    return mutex;
+}
+} // namespace
+
 void Log::init(bool silent)
 {
+    const QMutexLocker lock(&log_mutex());
+
     if (!silent) {
         m_sinks.emplace_back(new logsinks::Terminal());
         #if defined(Q_OS_ANDROID) && defined(QT_DEBUG)
@@ -219,18 +231,21 @@ void Log::init(bool silent)
 
 void Log::init_qttest()
 {
+    const QMutexLocker lock(&log_mutex());
     // QtTests only notice messages made through QDebug
     m_sinks.emplace_back(new logsinks::QtLog());
 }
 
 void Log::close()
 {
+    const QMutexLocker lock(&log_mutex());
     m_sinks.clear();
 }
 
 #define FORALLSINK_CALLER(method) \
     void Log::method(const QString& message) \
     { \
+        const QMutexLocker lock(&log_mutex()); \
         for (const auto& sink : m_sinks) \
             sink->method(message); \
     } \

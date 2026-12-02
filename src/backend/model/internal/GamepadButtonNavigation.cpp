@@ -93,13 +93,20 @@ void GamepadButtonNavigation::onButtonChanged(int, GamepadButton button, bool pr
     if (it == m_timers.cend())
         return;
 
-    const auto event_type = pressed ? QEvent::KeyPress : QEvent::KeyRelease;
-    emit_key(m_keys.at(it->first), event_type, false);
-
+    // started before emitting, so a press that stops the navigation (e.g. launching a game) leaves no timer running
     if (pressed)
         it->second->start(KEYDELAY_FIRST);
     else
         it->second->stop();
+
+    const auto event_type = pressed ? QEvent::KeyPress : QEvent::KeyRelease;
+    emit_key(m_keys.at(it->first), event_type, false);
+}
+
+void GamepadButtonNavigation::stopAll()
+{
+    for (const auto& pair : m_timers)
+        pair.second->stop();
 }
 
 void GamepadButtonNavigation::onTimerTimeout()

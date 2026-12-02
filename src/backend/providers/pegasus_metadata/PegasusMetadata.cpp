@@ -41,6 +41,7 @@ QStringList tokenize_by_comma(const QString& str)
     for (QString& item : list)
         item = item.trimmed();
 
+    list.removeAll(QString());
     return list;
 }
 } // namespace

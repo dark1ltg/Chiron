@@ -50,6 +50,11 @@ ProviderManager::ProviderManager(QObject* parent)
     }
 }
 
+ProviderManager::~ProviderManager()
+{
+    m_future.waitForFinished();
+}
+
 void ProviderManager::run(const bool force_refresh)
 {
     Q_ASSERT(!m_future.isRunning());
@@ -83,7 +88,7 @@ void ProviderManager::run(const bool force_refresh)
             QElapsedTimer finalize_timer;
             finalize_timer.start();
             // TODO: C++17
-            std::tie(m_found_collections, m_found_games) = sctx.finalize();
+            std::tie(m_found_collections, m_found_games) = sctx.finalize(this);
             Log::info(LOGMSG("Game list cache restore took %1ms").arg(finalize_timer.elapsed()));
 
             m_current_progress = 1.f;
@@ -144,7 +149,7 @@ void ProviderManager::run(const bool force_refresh)
         finalize_timer.start();
 
         // TODO: C++17
-        std::tie(m_found_collections, m_found_games) = sctx.finalize();
+        std::tie(m_found_collections, m_found_games) = sctx.finalize(this);
 
         Log::info(LOGMSG("Game list post-processing took %1ms").arg(finalize_timer.elapsed()));
         GameDataCache::save(sctx, providers, m_found_collections, m_found_games);

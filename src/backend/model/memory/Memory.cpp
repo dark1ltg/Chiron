@@ -41,7 +41,7 @@ QString json_path_for(const QString& settings_dir, const QString& theme_id)
 
 void save_map_maybe(const QVariantMap& map, const QString& settings_dir, const QString& theme_id)
 {
-    if (map.isEmpty() || theme_id.isEmpty())
+    if (theme_id.isEmpty())
         return;
 
     if (!QDir(settings_dir).mkpath(QStringLiteral("."))) {

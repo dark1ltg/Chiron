@@ -101,9 +101,10 @@ providers::es2::SystemEntry read_system_entry(const QString& log_tag, QXmlStream
     }
 
     // do some path formatting
-    xml_props[QLatin1String("path")]
-        .replace("\\", "/")
-        .replace("~", paths::homePath());
+    QString& sys_path = xml_props[QLatin1String("path")];
+    sys_path.replace("\\", "/");
+    if (sys_path == QLatin1String("~") || sys_path.startsWith(QLatin1String("~/")))
+        sys_path.replace(0, 1, paths::homePath());
 
 
     // construct the new platform

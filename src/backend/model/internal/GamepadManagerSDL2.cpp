@@ -360,6 +360,8 @@ void GamepadManagerSDL2::stop()
 {
     // Make sure the polling stops before the devices disappear
     m_poll_timer.stop();
+    for (const auto& entry : m_idx_to_device)
+        emit disconnected(entry.first);
     m_iid_to_idx.clear();
     m_idx_to_device.clear();
 

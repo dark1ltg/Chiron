@@ -91,6 +91,9 @@ void GamepadManager::start(const backend::CliArgs& args)
 
 void GamepadManager::stop()
 {
+#ifndef Q_OS_ANDROID
+    padbuttonnav.stopAll();
+#endif
     m_backend->stop();
 }
 

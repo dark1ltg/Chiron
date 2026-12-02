@@ -208,6 +208,7 @@ void read_datfile_game_entry(
     model::Game& game = game_ptrs.empty()
         ? *sctx.create_game_for(collection)
         : *(*game_ptrs.begin());
+    sctx.game_add_to(game, collection);
     game.setTitle(name);
     if (release.isValid())
         game.setReleaseDate(release);

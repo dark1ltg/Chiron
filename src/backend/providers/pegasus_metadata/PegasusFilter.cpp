@@ -124,6 +124,9 @@ FileFilter::FileFilter(model::Collection* const collection_ptr, QString base_dir
 
 void apply_filter(FileFilter& filter, SearchContext& sctx)
 {
+    Q_ASSERT(!filter.directories.empty());
+    const QDir base_dir(filter.directories.front());
+
     VEC_REMOVE_DUPLICATES(filter.directories);
     VEC_REMOVE_DUPLICATES(filter.include.extensions);
     VEC_REMOVE_DUPLICATES(filter.include.files);
@@ -133,14 +136,37 @@ void apply_filter(FileFilter& filter, SearchContext& sctx)
     Q_ASSERT(filter.collection);
     model::Collection& collection = *filter.collection;
 
-    const std::vector<QString> include_files = resolve_filelist(filter.include.files, filter.directories);
     const std::vector<QString> exclude_files = resolve_filelist(filter.exclude.files, filter.directories);
-    for (const QString& filepath: include_files) {
-        if (VEC_CONTAINS(exclude_files, filepath))
-            continue;
-        if (AppSettings::general.verify_files && !AppSettings::general.show_missing_games && !QFileInfo::exists(filepath))
-            continue;
-        accept_filtered_file(filepath, collection, sctx);
+    if (AppSettings::general.verify_files) {
+        // Each listed file is looked up in every directory; only the existing
+        // candidates are games. A file found nowhere is kept once (relative to
+        // the base directory) as a missing game, if those are shown at all.
+        for (const QString& relpath : filter.include.files) {
+            const std::vector<QString> candidates = resolve_filelist({ relpath }, filter.directories);
+            bool found_any = false;
+            for (const QString& filepath : candidates) {
+                if (VEC_CONTAINS(exclude_files, filepath) || !QFileInfo::exists(filepath))
+                    continue;
+                accept_filtered_file(filepath, collection, sctx);
+                found_any = true;
+            }
+            if (found_any || !AppSettings::general.show_missing_games)
+                continue;
+
+            const QString filepath = ::clean_abs_path(QFileInfo(base_dir, relpath));
+            if (filepath.isEmpty() || VEC_CONTAINS(exclude_files, filepath))
+                continue;
+            accept_filtered_file(filepath, collection, sctx);
+            if (model::Game* const game = sctx.game_by_filepath(filepath))
+                game->setMissing(true);
+        }
+    }
+    else {
+        const std::vector<QString> include_files = resolve_filelist(filter.include.files, filter.directories);
+        for (const QString& filepath : include_files) {
+            if (!VEC_CONTAINS(exclude_files, filepath))
+                accept_filtered_file(filepath, collection, sctx);
+        }
     }
 
     const bool has_valid_regex = !filter.include.regex.pattern().isEmpty() && filter.include.regex.isValid();

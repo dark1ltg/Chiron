@@ -250,7 +250,7 @@ Backend::Backend(const CliArgs& args)
     QObject::connect(m_providerman, &ProviderManager::scanProgressChanged,
                      m_api_private->scannerPtr(), &model::ScannerState::onScanProgressChanged);
     QObject::connect(m_providerman, &ProviderManager::scanFinished,
-                     [this](){ onScanFinished(); });
+                     m_api_public, [this](){ onScanFinished(); });
     QObject::connect(m_api_public, &model::ApiObject::gamedataReady,
                      m_api_private->scannerPtr(), &model::ScannerState::onUiReady);
 

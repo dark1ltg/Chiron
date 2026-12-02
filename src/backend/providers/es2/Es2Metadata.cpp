@@ -34,6 +34,8 @@
 #include <QStringBuilder>
 #include <QXmlStreamReader>
 
+#include <functional>
+
 
 namespace {
 
@@ -231,16 +233,24 @@ void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, Ha
 {
     model::Game& game = *gamefile.parentGame();
 
+    // ES writes partial <game> entries (eg. only favorite/playcount),
+    // which must not wipe data set by earlier providers
+    const auto set_if_present = [&xml_props](MetaType type, const std::function<void(const QString&)>& setter) {
+        const QString& value = xml_props[type];
+        if (!value.isEmpty())
+            setter(value);
+    };
+
     // first, the simple strings
-    game.setTitle(xml_props[MetaType::NAME])
-        .setDescription(xml_props[MetaType::DESC]);
-    game.developerList().append(xml_props[MetaType::DEVELOPER]);
-    game.publisherList().append(xml_props[MetaType::PUBLISHER]);
-    game.genreList().append(xml_props[MetaType::GENRE]);
+    set_if_present(MetaType::NAME, [&game](const QString& v){ game.setTitle(v); });
+    set_if_present(MetaType::DESC, [&game](const QString& v){ game.setDescription(v); });
+    set_if_present(MetaType::DEVELOPER, [&game](const QString& v){ game.developerList().append(v); });
+    set_if_present(MetaType::PUBLISHER, [&game](const QString& v){ game.publisherList().append(v); });
+    set_if_present(MetaType::GENRE, [&game](const QString& v){ game.genreList().append(v); });
 
     // then the numbers
     const int play_count = xml_props[MetaType::PLAYCOUNT].toInt();
-    game.setRating(xml_props[MetaType::RATING].toFloat());
+    set_if_present(MetaType::RATING, [&game](const QString& v){ game.setRating(v.toFloat()); });
 
     // the player count can be a range
     const QString players_field = xml_props[MetaType::PLAYERS];
@@ -264,7 +274,8 @@ void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, Ha
 
     const QDateTime last_played = QDateTime::fromString(xml_props[MetaType::LASTPLAYED], m_date_format);
     const QDateTime release_time(QDateTime::fromString(xml_props[MetaType::RELEASE], m_date_format));
-    game.setReleaseDate(release_time.date());
+    if (release_time.isValid())
+        game.setReleaseDate(release_time.date());
     gamefile.update_playstats(play_count, 0, last_played);
 
     // then assets

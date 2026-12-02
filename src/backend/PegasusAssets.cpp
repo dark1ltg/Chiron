@@ -91,12 +91,17 @@ AssetType str_to_type(const QString& str)
     if (it != map.cend())
         return it->second;
 
+    // longest prefix wins, eg. `boxfront2` is BOX_FRONT, not `box` (BOX_FULL)
+    int best_len = 0;
+    AssetType best_type = AssetType::UNKNOWN;
     for (const auto& it : map) {
-        if (str.startsWith(it.first))
-            return it.second;
+        if (it.first.size() > best_len && str.startsWith(it.first)) {
+            best_len = it.first.size();
+            best_type = it.second;
+        }
     }
 
-    return AssetType::UNKNOWN;
+    return best_type;
 }
 
 } // namespace pegasus_assets

@@ -33,6 +33,7 @@ public:
 
 public slots:
     void onButtonChanged(int deviceId, GamepadButton button, bool pressed);
+    void stopAll();
 
 private:
     const HashMap<GamepadButton, QTimer* const, EnumHash> m_timers;

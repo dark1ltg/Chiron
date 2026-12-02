@@ -30,6 +30,7 @@ class ProviderManager : public QObject {
 
 public:
     explicit ProviderManager(QObject* parent = nullptr);
+    ~ProviderManager() override;
 
     void run(const bool force_refresh);
     bool isRunning() const { return m_future.isRunning(); }
