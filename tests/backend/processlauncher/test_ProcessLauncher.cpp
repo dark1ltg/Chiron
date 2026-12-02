@@ -52,13 +52,17 @@ private slots:
 
 #ifdef Q_OS_UNIX
     void child_crash_recovers();
+    void duplicate_launch_emits_error();
 #endif
 #ifdef Q_OS_LINUX
     void heroic_launch_info();
     void singleton_lock_target();
     void heroic_process_matching();
+    void heroic_transfer_argv_classification();
     void heroic_fatal_error_detection();
     void heroic_closes_lingering_singleton_instance();
+    void heroic_waits_for_save_sync_before_closing();
+    void heroic_does_not_kill_active_download();
     void heroic_keeps_unrelated_profile_running();
     void heroic_closes_post_exit_singleton_instance();
     void heroic_aborts_stuck_headless_on_fatal_error();
@@ -146,6 +150,29 @@ void test_ProcessLauncher::child_crash_recovers()
     QVERIFY(spy_finished.count() || spy_finished.wait(5000));
     QCOMPARE(spy_ok.count(), 1);
     QCOMPARE(spy_launch_err.count(), 0);
+    QCOMPARE(spy_finished.count(), 1);
+}
+
+void test_ProcessLauncher::duplicate_launch_emits_error()
+{
+    model::Game game(QStringLiteral("LongRunningTest"));
+    game.setLaunchCmd(QStringLiteral("/bin/sh -c \"sleep 0.4\""));
+    model::GameFile gamefile(QStringLiteral("/tmp/longrunningtest"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_ok(&launcher, &ProcessLauncher::processLaunchOk);
+    QSignalSpy spy_launch_err(&launcher, &ProcessLauncher::processLaunchError);
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QCOMPARE(spy_ok.count(), 1);
+
+    // Calling onLaunchRequested while a process is still running must emit
+    // processLaunchError so ApiObject::m_game_running is not deadlocked.
+    launcher.onLaunchRequested(&gamefile);
+    QCOMPARE(spy_launch_err.count(), 1);
+
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
     QCOMPARE(spy_finished.count(), 1);
 }
 #endif
@@ -251,6 +278,31 @@ void test_ProcessLauncher::heroic_process_matching()
         cfg));
 }
 
+void test_ProcessLauncher::heroic_transfer_argv_classification()
+{
+    using helpers::HeroicTransferKind;
+    QCOMPARE(helpers::classify_heroic_transfer_argv({
+        QStringLiteral("/opt/heroic/resources/app.asar.unpacked/build/bin/linux/gogdl"),
+        QStringLiteral("--auth-config-path"), QStringLiteral("/home/matt/.config/heroic/gog_store/auth.json"),
+        QStringLiteral("save-sync"), QStringLiteral("/home/matt/saves"), QStringLiteral("1207664643"),
+    }), HeroicTransferKind::SaveSync);
+
+    QCOMPARE(helpers::classify_heroic_transfer_argv({
+        QStringLiteral("/opt/gogdl"),
+        QStringLiteral("download"), QStringLiteral("1207664643"),
+    }), HeroicTransferKind::Download);
+
+    QCOMPARE(helpers::classify_heroic_transfer_argv({
+        QStringLiteral("/usr/bin/aria2c"),
+        QStringLiteral("https://example.invalid/game.bin"),
+    }), HeroicTransferKind::Download);
+
+    QCOMPARE(helpers::classify_heroic_transfer_argv({
+        QStringLiteral("/opt/gogdl"),
+        QStringLiteral("launch"), QStringLiteral("/home/matt/Downloads/My Game"),
+    }), HeroicTransferKind::None);
+}
+
 void test_ProcessLauncher::heroic_fatal_error_detection()
 {
     QVERIFY(!helpers::detect_heroic_fatal_launch_error(
@@ -300,6 +352,110 @@ void test_ProcessLauncher::heroic_closes_lingering_singleton_instance()
     QCOMPARE(spy_finished.count(), 1);
 
     QVERIFY(lingering_heroic.state() == QProcess::NotRunning || lingering_heroic.waitForFinished(1000));
+}
+
+void test_ProcessLauncher::heroic_waits_for_save_sync_before_closing()
+{
+    QTemporaryDir tmpdir;
+    QVERIFY(tmpdir.isValid());
+
+    const QString marker_file = QDir(tmpdir.path()).filePath(QStringLiteral("sync_done"));
+    const QString fake_gogdl = QDir(tmpdir.path()).filePath(QStringLiteral("gogdl"));
+    {
+        QFile f(fake_gogdl);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        const QByteArray script =
+            "#!/bin/sh\n"
+            "sleep 0.4\n"
+            "echo done > \"" + QFile::encodeName(marker_file) + "\"\n";
+        QCOMPARE(f.write(script), static_cast<qint64>(script.size()));
+        f.close();
+        QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
+    QProcess heroic_with_sync;
+    heroic_with_sync.start(QStringLiteral("/bin/sh"), {
+        QStringLiteral("-c"),
+        QStringLiteral("trap 'exit 0' TERM; \"%1\" save-sync /tmp/saves 123 & while true; do sleep 0.05; done").arg(fake_gogdl),
+        QStringLiteral("dark1hgl"),
+        QStringLiteral("--user-data-dir=%1").arg(tmpdir.path()),
+    });
+    QVERIFY(heroic_with_sync.waitForStarted(3000));
+    const qint64 heroic_pid = heroic_with_sync.processId();
+    QVERIFY(heroic_pid > 1);
+    // Give the shell a moment to spawn the fake gogdl save-sync child.
+    QTest::qWait(100);
+
+    const QString lock_path = QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"));
+    const QByteArray lock_target = QStringLiteral("%1-%2").arg(QSysInfo::machineHostName()).arg(heroic_pid).toLocal8Bit();
+    QCOMPARE(::symlink(lock_target.constData(), QFile::encodeName(lock_path).constData()), 0);
+
+    model::Game game(QStringLiteral("HeroicSaveSyncWaitTest"));
+    game.setLaunchCmd(QStringLiteral("/bin/true --user-data-dir=%1 --no-gui heroic://launch/gog/123?gui=false")
+                          .arg(tmpdir.path()));
+    model::GameFile gamefile(QStringLiteral("/tmp/heroic-sync-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(6000));
+
+    // The gogdl save-sync child must have finished writing its marker before Heroic was closed.
+    QVERIFY2(QFileInfo::exists(marker_file), "gogdl save-sync was interrupted before completing");
+    QVERIFY(heroic_with_sync.state() == QProcess::NotRunning || heroic_with_sync.waitForFinished(1500));
+}
+
+void test_ProcessLauncher::heroic_does_not_kill_active_download()
+{
+    QTemporaryDir tmpdir;
+    QVERIFY(tmpdir.isValid());
+
+    const QString fake_gogdl = QDir(tmpdir.path()).filePath(QStringLiteral("gogdl"));
+    {
+        QFile f(fake_gogdl);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        const QByteArray script =
+            "#!/bin/sh\n"
+            "trap 'exit 0' TERM\n"
+            "while true; do sleep 0.1; done\n";
+        QCOMPARE(f.write(script), static_cast<qint64>(script.size()));
+        f.close();
+        QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
+    QProcess heroic_downloading;
+    heroic_downloading.start(QStringLiteral("/bin/sh"), {
+        QStringLiteral("-c"),
+        QStringLiteral("trap 'kill $child 2>/dev/null; exit 0' TERM; \"%1\" download 123 & child=$!; while true; do sleep 0.1; done").arg(fake_gogdl),
+        QStringLiteral("dark1hgl"),
+        QStringLiteral("--user-data-dir=%1").arg(tmpdir.path()),
+    });
+    QVERIFY(heroic_downloading.waitForStarted(3000));
+    const qint64 heroic_pid = heroic_downloading.processId();
+    QVERIFY(heroic_pid > 1);
+    QTest::qWait(100);
+
+    const QString lock_path = QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"));
+    const QByteArray lock_target = QStringLiteral("%1-%2").arg(QSysInfo::machineHostName()).arg(heroic_pid).toLocal8Bit();
+    QCOMPARE(::symlink(lock_target.constData(), QFile::encodeName(lock_path).constData()), 0);
+
+    model::Game game(QStringLiteral("HeroicDownloadProtectTest"));
+    game.setLaunchCmd(QStringLiteral("/bin/true --user-data-dir=%1 --no-gui heroic://launch/gog/123?gui=false")
+                          .arg(tmpdir.path()));
+    model::GameFile gamefile(QStringLiteral("/tmp/heroic-download-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+
+    // Heroic must remain running so the active download is not interrupted.
+    QCOMPARE(heroic_downloading.state(), QProcess::Running);
+
+    heroic_downloading.terminate();
+    QVERIFY(heroic_downloading.waitForFinished(2000));
 }
 
 void test_ProcessLauncher::heroic_keeps_unrelated_profile_running()

@@ -33,9 +33,15 @@ struct HeroicLaunchInfo {
     bool is_no_gui = false;
     QString user_data_dir;
 };
+enum class HeroicTransferKind {
+    None,
+    SaveSync,
+    Download,
+};
 HeroicLaunchInfo extract_heroic_launch_info(const QString& command, const QStringList& args);
 qint64 parse_singleton_lock_target(const QString& target, const QString& local_hostname = QString());
 bool matches_heroic_process(const QString& exe_path, const QString& comm, const QStringList& argv, const QString& expected_user_data_dir);
+HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv);
 QString detect_heroic_fatal_launch_error(const QString& line);
 #endif
 } // namespace helpers

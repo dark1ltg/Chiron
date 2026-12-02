@@ -48,6 +48,9 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
+#include <deque>
+#include <unordered_map>
+#include <unordered_set>
 #include <unistd.h>
 #include <vector>
 #endif
@@ -314,16 +317,15 @@ bool proc_pid_is_heroic(qint64 pid, const QString& expected_user_data_dir)
     return helpers::matches_heroic_process(exe_path, comm, argv, expected_user_data_dir);
 }
 
-std::vector<qint64> find_direct_children(qint64 parent_pid)
+std::vector<qint64> find_descendant_pids(qint64 root_pid)
 {
-    std::vector<qint64> children;
-    const QByteArray needle = QByteArrayLiteral("\nPPid:\t") + QByteArray::number(parent_pid) + '\n';
+    std::unordered_map<qint64, std::vector<qint64>> children_by_ppid;
     QDir proc_root(QStringLiteral("/proc"));
     const QStringList entries = proc_root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& entry : entries) {
         bool ok = false;
         const qint64 pid = entry.toLongLong(&ok);
-        if (!ok || pid <= 1 || pid == parent_pid)
+        if (!ok || pid <= 1)
             continue;
         QFile sf(QStringLiteral("/proc/%1/status").arg(pid));
         if (!sf.open(QIODevice::ReadOnly))
@@ -331,39 +333,59 @@ std::vector<qint64> find_direct_children(qint64 parent_pid)
         const QByteArray status = sf.readAll();
         if (status.contains("State:\tZ") || status.contains("State:\tX"))
             continue;
-        if (status.contains(needle))
-            children.push_back(pid);
-    }
-    return children;
-}
-
-bool has_active_heroic_download_child(qint64 parent_pid)
-{
-    for (qint64 child : find_direct_children(parent_pid)) {
-        const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
-        const QStringList argv = read_proc_argv(proc_dir);
-        if (argv.isEmpty())
+        const int ppid_idx = status.indexOf("\nPPid:\t");
+        if (ppid_idx < 0)
             continue;
-        const QString exe = QFileInfo(argv.first()).fileName().toLower();
-        const QString joined = argv.join(QChar(' ')).toLower();
-        if (exe.contains(QLatin1String("aria2c")))
-            return true;
-        if ((exe.contains(QLatin1String("gogdl"))
-             || exe.contains(QLatin1String("legendary"))
-             || exe.contains(QLatin1String("nile")))
-            && (joined.contains(QLatin1String(" download"))
-                || joined.contains(QLatin1String(" install"))
-                || joined.contains(QLatin1String(" update"))
-                || joined.contains(QLatin1String(" save-sync")))) {
-            return true;
+        const int val_start = ppid_idx + 7;
+        int val_end = status.indexOf('\n', val_start);
+        if (val_end < 0)
+            val_end = status.size();
+        bool ppid_ok = false;
+        const qint64 ppid = status.mid(val_start, val_end - val_start).trimmed().toLongLong(&ppid_ok);
+        if (ppid_ok && ppid > 0 && ppid != pid)
+            children_by_ppid[ppid].push_back(pid);
+    }
+
+    std::vector<qint64> descendants;
+    std::deque<qint64> queue;
+    std::unordered_set<qint64> visited;
+    visited.insert(root_pid);
+    queue.push_back(root_pid);
+
+    while (!queue.empty()) {
+        const qint64 current = queue.front();
+        queue.pop_front();
+        const auto it = children_by_ppid.find(current);
+        if (it == children_by_ppid.end())
+            continue;
+        for (qint64 child : it->second) {
+            if (visited.insert(child).second) {
+                descendants.push_back(child);
+                queue.push_back(child);
+            }
         }
     }
-    return false;
+    return descendants;
+}
+
+helpers::HeroicTransferKind active_heroic_transfer_kind(qint64 parent_pid)
+{
+    helpers::HeroicTransferKind detected = helpers::HeroicTransferKind::None;
+    for (qint64 child : find_descendant_pids(parent_pid)) {
+        const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
+        const QStringList argv = read_proc_argv(proc_dir);
+        const helpers::HeroicTransferKind kind = helpers::classify_heroic_transfer_argv(argv);
+        if (kind == helpers::HeroicTransferKind::Download)
+            return kind;
+        if (kind == helpers::HeroicTransferKind::SaveSync)
+            detected = kind;
+    }
+    return detected;
 }
 
 void kill_verified_heroic_children(qint64 parent_pid)
 {
-    for (qint64 child : find_direct_children(parent_pid)) {
+    for (qint64 child : find_descendant_pids(parent_pid)) {
         const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
         const QString exe_name = QFileInfo(read_symlink_raw(proc_dir + QLatin1String("/exe"))).fileName().toLower();
         QString comm;
@@ -445,26 +467,61 @@ void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
     }
 
     if (!targets.empty()) {
+        std::vector<LockTarget> closeable_targets;
         std::vector<qint64> signaled_pids;
-        bool had_active_download = false;
         for (const LockTarget& target : targets) {
-            if (has_active_heroic_download_child(target.pid)) {
-                had_active_download = true;
-                Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 has an active download or save sync; requesting graceful shutdown before launch").arg(target.pid));
+            helpers::HeroicTransferKind transfer = active_heroic_transfer_kind(target.pid);
+            if (transfer == helpers::HeroicTransferKind::SaveSync) {
+                Log::info(LOGMSG("Heroic/Dark1HGL pid %1 is running cloud save sync (%2); waiting for it to finish before closing")
+                    .arg(target.pid).arg(phase));
+                constexpr int max_sync_wait_ms = 30000;
+                constexpr int poll_step_ms = 100;
+                for (int waited = 0; waited < max_sync_wait_ms; waited += poll_step_ms) {
+                    if (::kill(static_cast<pid_t>(target.pid), 0) != 0
+                        || !proc_pid_is_heroic(target.pid, info.user_data_dir)) {
+                        transfer = helpers::HeroicTransferKind::None;
+                        break;
+                    }
+                    transfer = active_heroic_transfer_kind(target.pid);
+                    if (transfer != helpers::HeroicTransferKind::SaveSync)
+                        break;
+                    pump_ui_sleep(poll_step_ms);
+                }
             }
+
+            if (transfer != helpers::HeroicTransferKind::None) {
+                Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 has an active %2 (%3); leaving it running to avoid data loss")
+                    .arg(target.pid)
+                    .arg(transfer == helpers::HeroicTransferKind::SaveSync
+                        ? QStringLiteral("cloud save sync")
+                        : QStringLiteral("download"))
+                    .arg(phase));
+                continue;
+            }
+
+            if (::kill(static_cast<pid_t>(target.pid), 0) != 0
+                || !proc_pid_is_heroic(target.pid, info.user_data_dir)) {
+                continue;
+            }
+
             if (::kill(static_cast<pid_t>(target.pid), SIGTERM) == 0) {
                 Log::info(LOGMSG("Closing Heroic/Dark1HGL instance (%1, pid %2)").arg(phase).arg(target.pid));
                 signaled_pids.push_back(target.pid);
+                closeable_targets.push_back(target);
             } else if (errno != ESRCH) {
                 Log::warning(LOGMSG("Could not signal Heroic/Dark1HGL pid %1 (errno %2)").arg(target.pid).arg(errno));
             }
         }
 
-        const int term_wait_ms = had_active_download ? 4000 : 3000;
+        constexpr int term_wait_ms = 3000;
         if (!signaled_pids.empty() && !wait_for_pids_exit(signaled_pids, info.user_data_dir, term_wait_ms)) {
             std::vector<LockTarget> killed_targets;
-            for (const LockTarget& target : targets) {
+            for (const LockTarget& target : closeable_targets) {
                 if (::kill(static_cast<pid_t>(target.pid), 0) == 0 && proc_pid_is_heroic(target.pid, info.user_data_dir)) {
+                    if (active_heroic_transfer_kind(target.pid) != helpers::HeroicTransferKind::None) {
+                        Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 started a transfer during shutdown; skipping SIGKILL").arg(target.pid));
+                        continue;
+                    }
                     Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 did not exit on SIGTERM; sending SIGKILL").arg(target.pid));
                     kill_verified_heroic_children(target.pid);
                     if (::kill(static_cast<pid_t>(target.pid), SIGKILL) == 0 || errno == ESRCH)
@@ -636,6 +693,48 @@ bool matches_heroic_process(
     return false;
 }
 
+HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
+{
+    if (argv.isEmpty())
+        return HeroicTransferKind::None;
+
+    int tool_idx = -1;
+    bool is_aria2 = false;
+    const int scan_limit = qMin(argv.size(), 3);
+    for (int i = 0; i < scan_limit; ++i) {
+        const QString name = QFileInfo(argv.at(i)).fileName().toLower();
+        if (name.contains(QLatin1String("aria2c"))) {
+            tool_idx = i;
+            is_aria2 = true;
+            break;
+        }
+        if (name.contains(QLatin1String("gogdl"))
+            || name.contains(QLatin1String("legendary"))
+            || name.contains(QLatin1String("nile"))) {
+            tool_idx = i;
+            break;
+        }
+    }
+    if (tool_idx < 0)
+        return HeroicTransferKind::None;
+    if (is_aria2)
+        return HeroicTransferKind::Download;
+
+    for (int i = tool_idx + 1; i < argv.size(); ++i) {
+        const QString arg = argv.at(i).trimmed().toLower();
+        if (arg == QLatin1String("save-sync"))
+            return HeroicTransferKind::SaveSync;
+        if (arg == QLatin1String("download")
+            || arg == QLatin1String("install")
+            || arg == QLatin1String("update")
+            || arg == QLatin1String("repair")
+            || arg == QLatin1String("verify")) {
+            return HeroicTransferKind::Download;
+        }
+    }
+    return HeroicTransferKind::None;
+}
+
 QString detect_heroic_fatal_launch_error(const QString& line)
 {
     const QString trimmed = line.trimmed();
@@ -667,8 +766,15 @@ void ProcessLauncher::onLaunchRequested(const model::GameFile* q_gamefile)
     Q_ASSERT(q_gamefile);
 #ifndef Q_OS_ANDROID
     if (m_process) {
-        Log::warning(LOGMSG("A game process is already running; ignoring duplicate launch request"));
-        return;
+        if (m_process->state() == QProcess::NotRunning) {
+            Log::warning(LOGMSG("Cleaning up finished game process before launching"));
+            afterRun();
+        } else {
+            const QString message = LOGMSG("A game process is already running; ignoring duplicate launch request");
+            Log::warning(message);
+            emit processLaunchError(message);
+            return;
+        }
     }
 #endif
 
@@ -907,7 +1013,14 @@ void ProcessLauncher::onTeardownComplete()
         }
         if (m_process) {
             drainHeroicOutput(/*flush_remaining=*/true);
-            m_process->waitForFinished(1000);
+            if (m_process->state() != QProcess::NotRunning) {
+                if (m_heroic_abort_triggered) {
+                    m_process->kill();
+                    m_process->waitForFinished(5000);
+                } else {
+                    m_process->waitForFinished(-1);
+                }
+            }
         }
     }
     else {
@@ -916,6 +1029,22 @@ void ProcessLauncher::onTeardownComplete()
 #else
     m_process->waitForFinished(-1);
 #endif
+    // Guarantee m_process is always cleaned up before emitting processFinished(),
+    // even if Qt did not deliver QProcess::finished synchronously.
+    if (m_process) {
+        if (m_process->state() != QProcess::NotRunning) {
+            m_process->kill();
+            m_process->waitForFinished(1000);
+        }
+#ifdef Q_OS_LINUX
+        if (m_heroic_launch.is_heroic_launch) {
+            if (m_heroic_launch.is_no_gui)
+                drainHeroicOutput(/*flush_remaining=*/true);
+            close_heroic_instances(m_heroic_launch, QStringLiteral("after game exit"));
+        }
+#endif
+        afterRun();
+    }
     m_waiting_after_teardown = false;
 #else
     afterRun();
@@ -1016,6 +1145,7 @@ void ProcessLauncher::afterRun()
 #ifndef Q_OS_ANDROID
     if (!m_process)
         return;
+    m_process->disconnect(this);
     m_process->deleteLater();
     m_process = nullptr;
 #endif
