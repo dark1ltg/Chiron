@@ -17,6 +17,7 @@
 
 #include "GameDataCache.h"
 
+#include "AppSettings.h"
 #include "Log.h"
 #include "Paths.h"
 #include "Provider.h"
@@ -45,7 +46,7 @@
 #include <QStringList>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 4;
+constexpr int CACHE_SCHEMA_VERSION = 5;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -297,6 +298,8 @@ QJsonObject collection_to_json(const model::Collection& collection)
     obj[QStringLiteral("common_launch_workdir")] = collection.commonLaunchWorkdir();
     obj[QStringLiteral("common_relative_basedir")] = collection.commonLaunchCmdBasedir();
     obj[QStringLiteral("assets")] = assets_to_json(collection.assets());
+    if (!collection.extraMap().isEmpty())
+        obj[QStringLiteral("extra")] = QJsonObject::fromVariantMap(collection.extraMap());
     return obj;
 }
 
@@ -321,6 +324,8 @@ QJsonObject game_to_json(const model::Game& game)
     obj[QStringLiteral("launch_workdir")] = game.launchWorkdir();
     obj[QStringLiteral("relative_basedir")] = game.launchCmdBasedir();
     obj[QStringLiteral("assets")] = assets_to_json(game.assets());
+    if (!game.extraMap().isEmpty())
+        obj[QStringLiteral("extra")] = QJsonObject::fromVariantMap(game.extraMap());
 
     QJsonArray collection_names;
     if (game.collectionsModel()) {
@@ -370,6 +375,8 @@ QString GameDataCache::buildFingerprint(
     }
     root[QStringLiteral("providers")] = provider_ids;
     root[QStringLiteral("root_game_dirs")] = string_list_to_json(sctx.root_game_dirs());
+    root[QStringLiteral("verify_files")] = AppSettings::general.verify_files;
+    root[QStringLiteral("show_missing_games")] = AppSettings::general.show_missing_games;
 
     // Keep the fingerprint based only on inputs that are known before the
     // providers run. PegasusProvider may populate pegasus_game_dirs() during
@@ -434,6 +441,9 @@ bool GameDataCache::load(
         collection->setCommonLaunchWorkdir(obj.value(QStringLiteral("common_launch_workdir")).toString());
         collection->setCommonLaunchCmdBasedir(obj.value(QStringLiteral("common_relative_basedir")).toString());
         assets_from_json(collection->assetsMut(), obj.value(QStringLiteral("assets")));
+        const QJsonObject coll_extra = obj.value(QStringLiteral("extra")).toObject();
+        if (!coll_extra.isEmpty())
+            collection->extraMapMut() = coll_extra.toVariantMap();
     }
 
     for (const QJsonValue& value : games) {
@@ -462,6 +472,9 @@ bool GameDataCache::load(
         game->setLaunchWorkdir(obj.value(QStringLiteral("launch_workdir")).toString());
         game->setLaunchCmdBasedir(obj.value(QStringLiteral("relative_basedir")).toString());
         assets_from_json(game->assetsMut(), obj.value(QStringLiteral("assets")));
+        const QJsonObject game_extra = obj.value(QStringLiteral("extra")).toObject();
+        if (!game_extra.isEmpty())
+            game->extraMapMut() = game_extra.toVariantMap();
 
         const QStringList collection_names = json_to_string_list(obj.value(QStringLiteral("collections")));
         for (const QString& collection_name : collection_names) {

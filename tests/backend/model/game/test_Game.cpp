@@ -36,8 +36,10 @@ private slots:
 
     void launchSingle();
     void launchMulti();
+    void launchEmpty();
 
     void sorting();
+    void setTitleUpdatesSortBy();
 };
 
 void testStrAndList(const std::function<void(model::Game&, const QString&)>& fn_add,
@@ -145,6 +147,28 @@ void test_Game::sorting()
     QCOMPARE(games.at(1)->title(), QStringLiteral("Game IV"));
     QCOMPARE(games.at(2)->title(), QStringLiteral("Game 8"));
     QCOMPARE(games.at(3)->title(), QStringLiteral("Game IX"));
+}
+
+void test_Game::launchEmpty()
+{
+    model::Game game("test");
+    QSignalSpy spy_select(&game, &model::Game::launchFileSelectorRequested);
+    QMetaObject::invokeMethod(&game, "launch");
+    QCOMPARE(spy_select.count(), 0);
+}
+
+void test_Game::setTitleUpdatesSortBy()
+{
+    model::Game game("rom_file_01");
+    QCOMPARE(game.sortBy(), QStringLiteral("rom_file_01"));
+
+    game.setTitle(QStringLiteral("Super Mario Bros."));
+    QCOMPARE(game.sortBy(), QStringLiteral("Super Mario Bros."));
+
+    // Explicit custom sort_by must not be overwritten by subsequent title updates
+    game.setSortBy(QStringLiteral("Mario 01"));
+    game.setTitle(QStringLiteral("Super Mario Bros. (USA)"));
+    QCOMPARE(game.sortBy(), QStringLiteral("Mario 01"));
 }
 
 

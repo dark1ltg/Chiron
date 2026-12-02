@@ -68,7 +68,7 @@ int Providers::rowCount(const QModelIndex& parent) const
 
 QVariant Providers::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid() || rowCount() <= index.row())
+    if (!index.isValid() || index.row() < 0 || rowCount() <= index.row())
         return {};
 
     const auto& provider = m_providers.at(static_cast<size_t>(index.row()));

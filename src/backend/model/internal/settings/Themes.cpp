@@ -216,7 +216,7 @@ int Themes::rowCount(const QModelIndex& parent) const
 
 QVariant Themes::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid() || rowCount() <= index.row())
+    if (!index.isValid() || index.row() < 0 || rowCount() <= index.row())
         return {};
 
     const auto& theme = m_themes.at(static_cast<size_t>(index.row()));
@@ -238,16 +238,16 @@ QVariant Themes::data(const QModelIndex& index, int role) const
 
 void Themes::setCurrentIndex(int idx_int)
 {
+    if (idx_int < 0 || m_themes.size() <= static_cast<size_t>(idx_int)) {
+        Log::warning(LOGMSG("Invalid theme index #%1").arg(idx_int));
+        return;
+    }
+
     const auto idx = static_cast<size_t>(idx_int);
 
     // verify
     if (idx == m_current_idx)
         return;
-
-    if (m_themes.size() <= idx) {
-        Log::warning(LOGMSG("Invalid theme index #%1").arg(idx));
-        return;
-    }
 
     // set
     m_current_idx = idx;

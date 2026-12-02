@@ -26,6 +26,34 @@
 
 
 namespace {
+QString normalize_locale_tag(const QString& tag)
+{
+    QString normalized = tag;
+    normalized.replace(QLatin1Char('@'), QLatin1Char('-'));
+    normalized.replace(QLatin1Char('_'), QLatin1Char('-'));
+    return normalized;
+}
+
+QString locale_display_name(const QString& tag, bool include_qualifier)
+{
+    const QString norm_tag = normalize_locale_tag(tag);
+    const QLocale qlocale(norm_tag);
+    QString base_name = qlocale.nativeLanguageName();
+    if (base_name.isEmpty())
+        return tag;
+
+    if (include_qualifier) {
+        const int sep_idx = norm_tag.indexOf(QLatin1Char('-'));
+        if (sep_idx > 0) {
+            const QString qualifier = qlocale.nativeCountryName();
+            if (!qualifier.isEmpty() && !tag.contains(QLatin1Char('@')))
+                return QStringLiteral("%1 (%2)").arg(base_name, qualifier);
+            return QStringLiteral("%1 (%2)").arg(base_name, norm_tag.mid(sep_idx + 1));
+        }
+    }
+    return base_name;
+}
+
 std::vector<model::LocaleEntry> find_available_locales()
 {
     constexpr int QM_PREFIX_LEN = 8; // length of "pegasus_"
@@ -48,6 +76,14 @@ std::vector<model::LocaleEntry> find_available_locales()
         Log::info(LOGMSG("Found locale `%1`").arg(locales.back().bcp47tag));
     }
 
+    QHash<QString, int> name_counts;
+    for (const model::LocaleEntry& entry : locales)
+        name_counts[entry.name]++;
+    for (model::LocaleEntry& entry : locales) {
+        if (name_counts.value(entry.name) > 1)
+            entry.name = locale_display_name(entry.bcp47tag, true);
+    }
+
     return locales;
 }
 } // namespace
@@ -57,7 +93,7 @@ namespace model {
 
 LocaleEntry::LocaleEntry(QString tag)
     : bcp47tag(std::move(tag))
-    , name(QLocale(bcp47tag).nativeLanguageName())
+    , name(locale_display_name(bcp47tag, false))
 {}
 
 Locales::Locales(QObject* parent)
@@ -97,11 +133,28 @@ bool Locales::select_locale(const QString& tag)
     if (tag.isEmpty())
         return false;
 
-    for (size_t idx = 0; idx < m_locales.size(); idx++) {
-        if (m_locales.at(idx).bcp47tag == tag) {
-            m_current_idx = idx;
-            return true;
+    const auto find_exact = [this](const QString& candidate) {
+        for (size_t idx = 0; idx < m_locales.size(); idx++) {
+            if (m_locales.at(idx).bcp47tag.compare(candidate, Qt::CaseInsensitive) == 0) {
+                m_current_idx = idx;
+                return true;
+            }
         }
+        return false;
+    };
+
+    if (find_exact(tag))
+        return true;
+
+    // Progressively strip regional/script subtags (e.g. "de-AT" -> "de", "zh-Hans-CN" -> "zh-Hans" -> "zh").
+    QString candidate = normalize_locale_tag(tag);
+    while (true) {
+        const int dash = candidate.lastIndexOf(QLatin1Char('-'));
+        if (dash <= 0)
+            break;
+        candidate.truncate(dash);
+        if (find_exact(candidate))
+            return true;
     }
 
     return false;
@@ -127,7 +180,7 @@ int Locales::rowCount(const QModelIndex& parent) const
 
 QVariant Locales::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid() || rowCount() <= index.row())
+    if (!index.isValid() || index.row() < 0 || rowCount() <= index.row())
         return {};
 
     const auto& locale = m_locales.at(static_cast<size_t>(index.row()));
@@ -143,16 +196,16 @@ QVariant Locales::data(const QModelIndex& index, int role) const
 
 void Locales::setCurrentIndex(int idx_int)
 {
+    if (idx_int < 0 || m_locales.size() <= static_cast<size_t>(idx_int)) {
+        Log::warning(LOGMSG("Invalid locale index #%1").arg(idx_int));
+        return;
+    }
+
     const auto idx = static_cast<size_t>(idx_int);
 
     // verify
     if (idx == m_current_idx)
         return;
-
-    if (m_locales.size() <= idx) {
-        Log::warning(LOGMSG("Invalid locale index #%1").arg(idx));
-        return;
-    }
 
     // load
     m_current_idx = idx;

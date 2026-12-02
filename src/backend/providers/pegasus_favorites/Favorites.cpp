@@ -100,23 +100,24 @@ void Favorites::onGameFavoriteChanged(const std::vector<model::Game*>& game_list
     m_pending_task.clear();
     m_pending_task << QStringLiteral("# List of favorites, one path per line");
     for (const model::Game* const game : game_list) {
-        if (game->isFavorite()) {
-            for (const model::GameFile* const file : game->filesModel()->entries()) {
-                QString written_path;
-                if (file->hasUri()) {
-                    written_path = file->uri();
-                } else if (!file->fileinfo().exists()) {
-                    written_path = file->path();
-                } else {
-                    const QString full_path = ::clean_abs_path(file->fileinfo());
-                    written_path = AppSettings::general.portable
-                         ? config_dir.relativeFilePath(full_path)
-                         : full_path;
-                }
-                if (Q_LIKELY(!written_path.isEmpty()))
-                    m_pending_task << written_path;
-
+        if (!game || !game->isFavorite() || !game->filesModel())
+            continue;
+        for (const model::GameFile* const file : game->filesModel()->entries()) {
+            if (!file)
+                continue;
+            QString written_path;
+            if (file->hasUri()) {
+                written_path = file->uri();
+            } else if (!file->fileinfo().exists()) {
+                written_path = file->path();
+            } else {
+                const QString full_path = ::clean_abs_path(file->fileinfo());
+                written_path = AppSettings::general.portable
+                     ? config_dir.relativeFilePath(full_path)
+                     : full_path;
             }
+            if (Q_LIKELY(!written_path.isEmpty()))
+                m_pending_task << written_path;
         }
     }
 

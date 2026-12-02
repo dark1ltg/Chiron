@@ -101,7 +101,7 @@ QHash<int, QByteArray> GameListModel::roleNames() const
 
 QVariant GameListModel::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= rowCount())
         return {};
 
     model::Game* const game_ptr = m_entries.at(index.row());

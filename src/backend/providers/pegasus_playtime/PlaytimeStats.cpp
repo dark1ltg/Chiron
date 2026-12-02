@@ -295,13 +295,16 @@ void PlaytimeStats::onGameLaunched(model::GameFile* const gamefile)
 
 void PlaytimeStats::onGameFinished(model::GameFile* const gamefile)
 {
-    Q_ASSERT(gamefile);
-    Q_ASSERT(m_last_launch_time.isValid());
+    if (!gamefile || !m_last_launch_time.isValid())
+        return;
+
+    const QDateTime launch_time = m_last_launch_time;
+    m_last_launch_time = QDateTime();
 
     const auto now = QDateTime::currentDateTimeUtc();
-    const auto duration = std::max<qint64>(0, m_last_launch_time.secsTo(now));
+    const auto duration = std::max<qint64>(0, launch_time.secsTo(now));
 
-    update_modelgame(gamefile, m_last_launch_time, duration);
+    update_modelgame(gamefile, launch_time, duration);
 
     const model::Game* const game = gamefile->parentGame();
     // file path as default
@@ -317,7 +320,7 @@ void PlaytimeStats::onGameFinished(model::GameFile* const gamefile)
 
     m_pending_tasks.emplace_back(
         std::move(path),
-        m_last_launch_time,
+        launch_time,
         duration
     );
 

@@ -40,7 +40,7 @@ void ScannerState::onScanStarted()
 
 void ScannerState::onScanProgressChanged(float value, QString stage)
 {
-    Q_ASSERT(value <= 1.f);
+    value = qBound(0.f, value, 1.f);
 
     if (value > m_progress) {
         m_progress = value;

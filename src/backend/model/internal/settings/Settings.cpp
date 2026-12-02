@@ -219,11 +219,12 @@ void Settings::removeGameDirs(const QVariantList& idx_var_list)
 
 
     auto dirlist = gameDirs();
+    QStringList removed_dirs;
     for (const int idx : idx_list) {
         if (idx < 0 || dirlist.count() <= idx)
             continue;
 
-        dirlist.removeAt(idx);
+        removed_dirs.append(dirlist.takeAt(idx));
         changed = true;
     }
     if (!changed)
@@ -235,6 +236,14 @@ void Settings::removeGameDirs(const QVariantList& idx_var_list)
             stream << dir << '\n';
         }
     });
+
+    const QStringList remaining = gameDirs();
+    for (const QString& dir : qAsConst(removed_dirs)) {
+        if (remaining.contains(dir)) {
+            Log::warning(LOGMSG("Game directory `%1` is also defined in a read-only or secondary `game_dirs.txt` and could not be removed automatically")
+                .arg(dir));
+        }
+    }
 
     emit gameDirsChanged();
 }

@@ -376,6 +376,9 @@ void SaveContext::print_providers(QTextStream& stream) const
             entry->enabled() ? STR_TRUE : STR_FALSE);
 
         for (const auto& option : entry->options()) {
+            if (option.second.empty())
+                continue;
+
             stream << TEMPLATE_KEY.arg(
                     category_names.at(ConfigEntryCategory::PROVIDERS),
                     entry->codename(),
@@ -406,7 +409,7 @@ void SaveContext::print_keys(QTextStream& stream) const
             }
 
             key_strs << keyseq
-                .toString()
+                .toString(QKeySequence::PortableText)
                 .replace(',', COMMA_NAME_STR);
         }
 

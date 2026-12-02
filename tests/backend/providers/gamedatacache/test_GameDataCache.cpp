@@ -58,6 +58,8 @@ void test_GameDataCache::uri_games_survive_restore()
         model::Game& steam_game = *sctx.create_game_for(steam);
         sctx.game_add_uri(steam_game, QStringLiteral("steam:1337"));
         steam_game.setTitle(QStringLiteral("Steam Game"));
+        steam_game.extraMapMut().insert(QStringLiteral("series"), QStringList { QStringLiteral("Half-Life") });
+        steam.extraMapMut().insert(QStringLiteral("region"), QStringList { QStringLiteral("Global") });
 
         model::Game& file_game = *sctx.create_game_for(files);
         sctx.game_add_filepath(file_game, QStringLiteral(":/roms/file_game.bin"));
@@ -75,6 +77,8 @@ void test_GameDataCache::uri_games_survive_restore()
     QVERIFY(steam_file != nullptr);
     QVERIFY(steam_file->hasUri());
     QCOMPARE(steam_file->uri(), QStringLiteral("steam:1337"));
+    QCOMPARE(steam_file->parentGame()->extraMap().value(QStringLiteral("series")).toStringList(),
+             QStringList { QStringLiteral("Half-Life") });
 
     QVERIFY(sctx.gamefile_by_filepath(QStringLiteral(":/roms/file_game.bin")) != nullptr);
 
@@ -88,6 +92,11 @@ void test_GameDataCache::uri_games_survive_restore()
     QVERIFY(steam_file->parentGame()->isFavorite());
 
     const auto [collections, games] = sctx.finalize(this->thread());
+    const auto steam_coll_it = std::find_if(collections.cbegin(), collections.cend(),
+        [](const model::Collection* c) { return c->name() == QLatin1String("Steam"); });
+    QVERIFY(steam_coll_it != collections.cend());
+    QCOMPARE((*steam_coll_it)->extraMap().value(QStringLiteral("region")).toStringList(),
+             QStringList { QStringLiteral("Global") });
     qDeleteAll(games);
     qDeleteAll(collections);
 }

@@ -53,8 +53,9 @@ QString Game::tagStr() const { return joined_list(m_data.tags); }
 
 Game& Game::setTitle(QString title)
 {
+    const QString prev_title = m_data.title;
     m_data.title = std::move(title);
-    if (sortBy().isEmpty())
+    if (sortBy().isEmpty() || sortBy() == prev_title)
         setSortBy(m_data.title);
     return *this;
 }
@@ -122,7 +123,8 @@ void Game::onEntryPlayStatsChanged()
 
 void Game::launch()
 {
-    Q_ASSERT(m_files->count() > 0);
+    if (!m_files || m_files->count() == 0)
+        return;
 
     if (m_files->count() == 1)
         m_files->entries().front()->launch();

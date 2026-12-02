@@ -98,7 +98,7 @@ void test_PlayniteProvider::basic()
     const model::Game& game = *entry1_game_ptr;
 
     QCOMPARE(game.title(), QStringLiteral("Super Mario Bros."));
-    QCOMPARE(game.sortBy(), QStringLiteral("Test Bros (JU) [!]"));
+    QCOMPARE(game.sortBy(), QStringLiteral("Super Mario Bros."));
     QCOMPARE(game.summary(), QStringLiteral("Some description here!"));
     QCOMPARE(game.description(), QStringLiteral("Some description here!"));
     QCOMPARE(game.releaseDate(), QDate(1985, 9, 13));

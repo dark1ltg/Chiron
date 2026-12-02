@@ -55,7 +55,7 @@ QHash<int, QByteArray> GameFileListModel::roleNames() const
 
 QVariant GameFileListModel::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= rowCount())
         return {};
 
     model::GameFile* const gamefile_ptr = m_entries.at(index.row());

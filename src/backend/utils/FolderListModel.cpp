@@ -90,14 +90,17 @@ FolderListModel::FolderListModel(QObject* parent)
     cd(QStringLiteral("."));
 }
 
-int FolderListModel::rowCount(const QModelIndex&) const
+int FolderListModel::rowCount(const QModelIndex& parent) const
 {
+    if (parent.isValid())
+        return 0;
+
     return static_cast<int>(m_files.size());
 }
 
 QVariant FolderListModel::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid() || rowCount() <= index.row())
+    if (!index.isValid() || index.row() < 0 || rowCount() <= index.row())
         return {};
 
     const auto row = static_cast<size_t>(index.row());
