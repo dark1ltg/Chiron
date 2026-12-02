@@ -29,10 +29,20 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <array>
 
 
 namespace {
+
+QString normalize_gog_image_url(const QString& raw)
+{
+    if (raw.isEmpty())
+        return {};
+    if (raw.startsWith(QLatin1String("//")))
+        return QStringLiteral("https:") + raw;
+    return raw;
+}
 
 bool apply_api_json(const QString&, model::Game& game, const QJsonDocument& json)
 {
@@ -58,25 +68,23 @@ bool apply_api_json(const QString&, model::Game& game, const QJsonDocument& json
 
     const auto images = json_root[QLatin1String("images")].toObject();
     if (!images.isEmpty()) {
-        const QString prefix(QStringLiteral("https:"));
-
-        const QString box_front = images[QLatin1String("logo2x")].toString();
-        const QString background = images[QLatin1String("background")].toString();
-        const QString logo = images[QLatin1String("icon")].toString();
+        const QString box_front = normalize_gog_image_url(images[QLatin1String("logo2x")].toString());
+        const QString background = normalize_gog_image_url(images[QLatin1String("background")].toString());
+        const QString logo = normalize_gog_image_url(images[QLatin1String("icon")].toString());
 
         if (!box_front.isEmpty())
-            assets.add_uri(AssetType::BOX_FRONT, prefix + box_front);
+            assets.add_uri(AssetType::BOX_FRONT, box_front);
         if (!background.isEmpty())
-            assets.add_uri(AssetType::BACKGROUND, prefix + background);
+            assets.add_uri(AssetType::BACKGROUND, background);
         if (!logo.isEmpty())
-            assets.add_uri(AssetType::LOGO, prefix + logo);
+            assets.add_uri(AssetType::LOGO, logo);
     }
 
     const auto screenshots = json_root[QLatin1String("screenshots")].toArray();
     for (const auto& array_entry : screenshots) {
         const auto screenshot = array_entry.toObject();
-        const auto url = screenshot[QLatin1String("formatter_template_url")].toString()
-            .replace(QStringLiteral("{formatter}"), QStringLiteral("ggvgm_2x"));
+        const auto url = normalize_gog_image_url(screenshot[QLatin1String("formatter_template_url")].toString()
+            .replace(QStringLiteral("{formatter}"), QStringLiteral("ggvgm_2x")));
 
         if (!url.isEmpty())
             assets.add_uri(AssetType::SCREENSHOT, url);
@@ -99,8 +107,9 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
     for (const auto& products_entry : products) {
         const auto product = products_entry.toObject();
 
-        const auto id = product[QLatin1String("id")].toInt();
-        if (id == 0 || QString::number(id) != gogid)
+        bool ok = false;
+        const qint64 id = product[QLatin1String("id")].toVariant().toLongLong(&ok);
+        if (!ok || id <= 0 || QString::number(id) != gogid)
             continue;
 
         game.developerList().append(product[QLatin1String("developer")].toString());
@@ -146,12 +155,16 @@ bool Metadata::fill_from_cache(const QString& gogid, model::Game& game) const
 
 void Metadata::fill_from_network(const QString& gogid, model::Game& game, SearchContext& sctx) const
 {
+    static const QRegularExpression numeric_id_re(QStringLiteral(R"(^\d+$)"));
+    if (!numeric_id_re.match(gogid).hasMatch()) {
+        Log::warning(m_log_tag, LOGMSG("Skipping online metadata lookup for non-numeric GOG ID `%1`").arg(gogid));
+        return;
+    }
+
     const QString api_url_str = QStringLiteral("https://api.gog.com/products/%1?expand=description,screenshots,videos").arg(gogid);
     const QString embed_url_str = QStringLiteral("https://embed.gog.com/games/ajax/filtered?mediaType=game&search=%1").arg(gogid);
     const QUrl api_url(api_url_str, QUrl::StrictMode);
     const QUrl embed_url(embed_url_str, QUrl::StrictMode);
-    Q_ASSERT(api_url.isValid());
-    Q_ASSERT(embed_url.isValid());
     if (Q_UNLIKELY(!api_url.isValid() || !embed_url.isValid()))
         return;
 

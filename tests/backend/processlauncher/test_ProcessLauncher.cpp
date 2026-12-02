@@ -18,6 +18,8 @@
 #include <QtTest/QtTest>
 
 #include "ProcessLauncher.h"
+#include "model/gaming/Game.h"
+#include "model/gaming/GameFile.h"
 
 
 namespace {
@@ -40,6 +42,10 @@ private slots:
 
     void workdir_path();
     void workdir_path_data();
+
+#ifdef Q_OS_UNIX
+    void child_crash_recovers();
+#endif
 };
 
 void test_ProcessLauncher::exe_path()
@@ -105,6 +111,27 @@ void test_ProcessLauncher::workdir_path_data()
     QTest::newRow("absolute") << "/subdir" << "dummy" << "/subdir";
 #endif
 }
+
+
+#ifdef Q_OS_UNIX
+void test_ProcessLauncher::child_crash_recovers()
+{
+    model::Game game(QStringLiteral("CrashTest"));
+    game.setLaunchCmd(QStringLiteral("/bin/sh -c \"kill -9 $$\""));
+    model::GameFile gamefile(QStringLiteral("/tmp/crashtest"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_ok(&launcher, &ProcessLauncher::processLaunchOk);
+    QSignalSpy spy_launch_err(&launcher, &ProcessLauncher::processLaunchError);
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+    QCOMPARE(spy_ok.count(), 1);
+    QCOMPARE(spy_launch_err.count(), 0);
+    QCOMPARE(spy_finished.count(), 1);
+}
+#endif
 
 
 QTEST_MAIN(test_ProcessLauncher)

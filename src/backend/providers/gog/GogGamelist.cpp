@@ -101,7 +101,7 @@ struct HeroicLaunchers {
 QString normalize_install_path(QString path)
 {
     path.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    return path;
+    return QDir::cleanPath(path);
 }
 
 bool json_truthy(const QJsonValue& value)
@@ -176,37 +176,107 @@ bool is_appimage_path(const QString& path_or_name)
     return QFileInfo(path_or_name).fileName().endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive);
 }
 
-int score_heroic_candidate(const QString& path_or_name)
+struct CandidateRank {
+    bool is_dark1hgl = false;
+    bool is_appimage = false;
+    int ver_major = 0;
+    int ver_minor = 0;
+    int ver_patch = 0;
+    int gog_rev = 0;
+    qint64 mtime_secs = 0;
+    bool valid = false;
+
+    bool operator>(const CandidateRank& other) const
+    {
+        if (valid != other.valid)
+            return valid;
+        if (is_dark1hgl != other.is_dark1hgl)
+            return is_dark1hgl;
+        if (is_appimage != other.is_appimage)
+            return is_appimage;
+        if (ver_major != other.ver_major)
+            return ver_major > other.ver_major;
+        if (ver_minor != other.ver_minor)
+            return ver_minor > other.ver_minor;
+        if (ver_patch != other.ver_patch)
+            return ver_patch > other.ver_patch;
+        if (gog_rev != other.gog_rev)
+            return gog_rev > other.gog_rev;
+        return mtime_secs > other.mtime_secs;
+    }
+};
+
+CandidateRank rank_heroic_candidate(const QString& path, const bool is_dark1hgl_hint = false)
 {
-    const QString lower = QFileInfo(path_or_name).fileName().toLower();
-    int score = 0;
-    if (name_looks_like_dark1hgl(lower))
-        score += 1000;
-    else if (lower.contains(QLatin1String("heroic")))
-        score += 100;
-    else
-        return 0;
+    const QString lower = QFileInfo(path).fileName().toLower();
+    CandidateRank r;
+    r.is_dark1hgl = is_dark1hgl_hint || name_looks_like_dark1hgl(lower);
+    if (!r.is_dark1hgl && !lower.contains(QLatin1String("heroic")) && !is_appimage_path(lower))
+        return r;
 
-    // Prefer AppImages over distro/native packages so Chiron and Dark1HGL share one launcher.
-    if (is_appimage_path(lower))
-        score += 500;
+    r.valid = true;
+    r.is_appimage = is_appimage_path(lower);
 
-    // Prefer newer Dark1HGL/Heroic-*-gog.N builds when several AppImages exist.
+    // Match Heroic-2.22.5-gog.7, dark1hgl-2.22.5-gog.7, or Heroic-2.22.5.
     static const QRegularExpression ver_re(
-        QStringLiteral(R"(heroic-(\d+)\.(\d+)\.(\d+).*?gog\.(\d+))"),
+        QStringLiteral(R"((?:heroic|dark1-?hgl)[^0-9]*(\d+)\.(\d+)\.(\d+)(?:.*?gog\.(\d+))?)"),
         QRegularExpression::CaseInsensitiveOption);
     const QRegularExpressionMatch m = ver_re.match(lower);
     if (m.hasMatch()) {
-        score += m.captured(1).toInt() * 100000
-            + m.captured(2).toInt() * 1000
-            + m.captured(3).toInt() * 10
-            + m.captured(4).toInt();
+        r.ver_major = m.captured(1).toInt();
+        r.ver_minor = m.captured(2).toInt();
+        r.ver_patch = m.captured(3).toInt();
+        if (!m.captured(4).isEmpty())
+            r.gog_rev = m.captured(4).toInt();
     }
 
-    const QFileInfo finfo(path_or_name);
+    const QFileInfo finfo(path);
     if (finfo.exists())
-        score += static_cast<int>(std::min<qint64>(finfo.lastModified().toSecsSinceEpoch() % 1000, 999));
-    return score;
+        r.mtime_secs = finfo.lastModified().toSecsSinceEpoch();
+    return r;
+}
+
+QStringList tokenize_desktop_exec(const QString& exec)
+{
+    // Freedesktop Exec= supports double quotes and backslash-escaped spaces (\ ).
+    QStringList out;
+    QString current;
+    bool in_single = false;
+    bool in_double = false;
+    bool escaped = false;
+
+    for (const QChar c : exec) {
+        if (escaped) {
+            current.append(c);
+            escaped = false;
+            continue;
+        }
+        if (c == QLatin1Char('\\') && !in_single) {
+            escaped = true;
+            continue;
+        }
+        if (c == QLatin1Char('\'') && !in_double) {
+            in_single = !in_single;
+            continue;
+        }
+        if (c == QLatin1Char('"') && !in_single) {
+            in_double = !in_double;
+            continue;
+        }
+        if (c.isSpace() && !in_single && !in_double) {
+            if (!current.isEmpty()) {
+                out.append(current);
+                current.clear();
+            }
+            continue;
+        }
+        current.append(c);
+    }
+    if (escaped)
+        current.append(QLatin1Char('\\'));
+    if (!current.isEmpty())
+        out.append(current);
+    return out;
 }
 
 QString resolve_helper_path(const QString& candidate)
@@ -224,21 +294,21 @@ QString resolve_helper_path(const QString& candidate)
 
 struct DiscoveredHelpers {
     QString dark1hgl;
-    int dark1hgl_score = 0;
+    CandidateRank dark1hgl_rank;
     QString stock;
-    int stock_score = 0;
+    CandidateRank stock_rank;
 
-    void consider(const QString& path, const bool is_dark1hgl, const int score)
+    void consider(const QString& path, const bool is_dark1hgl, const CandidateRank& rank)
     {
-        if (path.isEmpty() || score <= 0)
+        if (path.isEmpty() || !rank.valid)
             return;
         if (is_dark1hgl) {
-            if (score > dark1hgl_score) {
-                dark1hgl_score = score;
+            if (rank > dark1hgl_rank) {
+                dark1hgl_rank = rank;
                 dark1hgl = path;
             }
-        } else if (score > stock_score) {
-            stock_score = score;
+        } else if (rank > stock_rank) {
+            stock_rank = rank;
             stock = path;
         }
     }
@@ -261,7 +331,8 @@ void scan_dir_for_appimages(const QString& dir_path, const int max_depth, Discov
             if (!fi.isExecutable())
                 continue;
             const QString path = fi.absoluteFilePath();
-            out.consider(path, name_looks_like_dark1hgl(file), score_heroic_candidate(path));
+            const bool is_dark1hgl = name_looks_like_dark1hgl(file);
+            out.consider(path, is_dark1hgl, rank_heroic_candidate(path, is_dark1hgl));
         } else if (max_depth > 0 && fi.isDir() && !fi.isSymLink()) {
             const QString name = fi.fileName();
             if (name.startsWith(QLatin1Char('.')))
@@ -325,7 +396,7 @@ void find_heroic_desktop_execs(DiscoveredHelpers& out)
                 continue;
 
             exec_line.replace(QRegularExpression(QStringLiteral("%[fFuUdDnNickvm]")), QString());
-            const QStringList parts = ::utils::tokenize_command(exec_line);
+            const QStringList parts = tokenize_desktop_exec(exec_line);
 
             QString chosen;
             for (const QString& part : parts) {
@@ -352,10 +423,7 @@ void find_heroic_desktop_execs(DiscoveredHelpers& out)
             const bool is_dark1hgl = name_looks_like_dark1hgl(chosen)
                 || name_looks_like_dark1hgl(base)
                 || name_looks_like_dark1hgl(desktop_name);
-            const int score = score_heroic_candidate(chosen)
-                + score_heroic_candidate(base)
-                + score_heroic_candidate(desktop_name);
-            out.consider(chosen, is_dark1hgl, score);
+            out.consider(chosen, is_dark1hgl, rank_heroic_candidate(chosen, is_dark1hgl));
         }
     }
 }
@@ -483,24 +551,35 @@ QString launch_prefix_for_root(
 QStringList heroic_config_roots()
 {
     // Prefer Dark1HGL config first so library/launch match the Dark1HGL AppImage.
-    QStringList roots;
+    QStringList candidates;
 
     const QStringList config_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
     for (const QString& root : config_roots) {
-        roots << (root + QStringLiteral("/Dark1HGL"));
-        roots << (root + QStringLiteral("/dark1hgl"));
+        candidates << (root + QStringLiteral("/Dark1HGL"));
+        candidates << (root + QStringLiteral("/dark1hgl"));
     }
     for (const QString& root : config_roots) {
-        roots << (root + QStringLiteral("/Heroic"));
-        roots << (root + QStringLiteral("/heroic"));
+        candidates << (root + QStringLiteral("/Heroic"));
+        candidates << (root + QStringLiteral("/heroic"));
     }
 
-    roots << (paths::homePath()
+    candidates << (paths::homePath()
         % QLatin1String("/.var/app/")
         % HEROIC_FLATPAK_PKG
         % QLatin1String("/config/heroic"));
 
-    roots.removeDuplicates();
+    // Deduplicate both exact paths and symlinks pointing at the same target directory.
+    QStringList roots;
+    QSet<QString> seen_canonical;
+    for (const QString& raw : candidates) {
+        const QString cleaned = QDir::cleanPath(raw);
+        const QFileInfo fi(cleaned);
+        const QString key = fi.exists() ? fi.canonicalFilePath() : cleaned;
+        if (seen_canonical.contains(key))
+            continue;
+        seen_canonical.insert(key);
+        roots << cleaned;
+    }
     return roots;
 }
 
@@ -909,6 +988,8 @@ HashMap<QString, model::Game*> register_game_entries(
         if (!game_ptr) {
             game_ptr = sctx.create_game_for(collection);
             sctx.game_add_filepath(*game_ptr, std::move(path));
+        } else {
+            sctx.game_add_to(*game_ptr, collection);
         }
 
         (*game_ptr)
