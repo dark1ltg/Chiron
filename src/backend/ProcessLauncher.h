@@ -26,6 +26,15 @@ namespace model { class GameFile; }
 namespace helpers {
 QString abs_launchcmd(const QString& cmd, const QString& base_dir);
 QString abs_workdir(const QString& workdir, const QString& base_dir, const QString& fallback_workdir);
+#ifdef Q_OS_LINUX
+struct HeroicLaunchInfo {
+    bool is_heroic_launch = false;
+    bool is_flatpak = false;
+    QString user_data_dir;
+};
+HeroicLaunchInfo extract_heroic_launch_info(const QString& command, const QStringList& args);
+qint64 parse_singleton_lock_target(const QString& target);
+#endif
 } // namespace helpers
 
 
@@ -56,6 +65,9 @@ private slots:
 private:
     QProcess* m_process;
     bool m_waiting_after_teardown;
+#ifdef Q_OS_LINUX
+    helpers::HeroicLaunchInfo m_heroic_launch;
+#endif
 
     void runProcess(const QString&, const QStringList&, const QString&);
 

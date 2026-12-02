@@ -16,6 +16,12 @@
 
 
 #include <QtTest/QtTest>
+#ifdef Q_OS_LINUX
+#include <QProcess>
+#include <QTemporaryDir>
+#include <csignal>
+#include <unistd.h>
+#endif
 
 #include "ProcessLauncher.h"
 #include "model/gaming/Game.h"
@@ -45,6 +51,12 @@ private slots:
 
 #ifdef Q_OS_UNIX
     void child_crash_recovers();
+#endif
+#ifdef Q_OS_LINUX
+    void heroic_launch_info();
+    void singleton_lock_target();
+    void heroic_closes_lingering_singleton_instance();
+    void heroic_closes_post_exit_singleton_instance();
 #endif
 };
 
@@ -130,6 +142,151 @@ void test_ProcessLauncher::child_crash_recovers()
     QCOMPARE(spy_ok.count(), 1);
     QCOMPARE(spy_launch_err.count(), 0);
     QCOMPARE(spy_finished.count(), 1);
+}
+#endif
+
+#ifdef Q_OS_LINUX
+void test_ProcessLauncher::heroic_launch_info()
+{
+    const auto appimage_info = helpers::extract_heroic_launch_info(
+        QStringLiteral("/opt/Dark1HGL.AppImage"),
+        {
+            QStringLiteral("--appimage-extract-and-run"),
+            QStringLiteral("--user-data-dir=/home/matt/.config/heroic"),
+            QStringLiteral("--no-gui"),
+            QStringLiteral("heroic://launch/gog/1207658695?gui=false"),
+        });
+    QVERIFY(appimage_info.is_heroic_launch);
+    QVERIFY(!appimage_info.is_flatpak);
+    QCOMPARE(appimage_info.user_data_dir, QStringLiteral("/home/matt/.config/heroic"));
+
+    const auto flatpak_info = helpers::extract_heroic_launch_info(
+        QStringLiteral("flatpak"),
+        {
+            QStringLiteral("run"),
+            QStringLiteral("com.heroicgameslauncher.hgl"),
+            QStringLiteral("--no-gui"),
+            QStringLiteral("heroic://launch/gog/1207658695?gui=false"),
+        });
+    QVERIFY(flatpak_info.is_heroic_launch);
+    QVERIFY(flatpak_info.is_flatpak);
+    QVERIFY(flatpak_info.user_data_dir.isEmpty());
+
+    const auto non_heroic = helpers::extract_heroic_launch_info(
+        QStringLiteral("/usr/bin/retroarch"),
+        { QStringLiteral("-L"), QStringLiteral("snes9x.so"), QStringLiteral("game.sfc") });
+    QVERIFY(!non_heroic.is_heroic_launch);
+    QVERIFY(!non_heroic.is_flatpak);
+}
+
+void test_ProcessLauncher::singleton_lock_target()
+{
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("desktop-4242")), 4242);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765")), 98765);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("bad-target")), 0);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("init-1")), 0);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("nohyphen")), 0);
+}
+
+void test_ProcessLauncher::heroic_closes_lingering_singleton_instance()
+{
+    QTemporaryDir tmpdir;
+    QVERIFY(tmpdir.isValid());
+
+    QProcess lingering_heroic;
+    lingering_heroic.start(QStringLiteral("/bin/sh"), {
+        QStringLiteral("-c"),
+        QStringLiteral("trap 'exit 0' TERM; while true; do sleep 0.1; done"),
+        QStringLiteral("dark1hgl"),
+        QStringLiteral("--user-data-dir=%1").arg(tmpdir.path()),
+    });
+    QVERIFY(lingering_heroic.waitForStarted(3000));
+    const qint64 lingering_pid = lingering_heroic.processId();
+    QVERIFY(lingering_pid > 1);
+
+    const QString lock_path = QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"));
+    const QByteArray lock_target = QStringLiteral("testbox-%1").arg(lingering_pid).toLocal8Bit();
+    QCOMPARE(::symlink(lock_target.constData(), QFile::encodeName(lock_path).constData()), 0);
+
+    model::Game game(QStringLiteral("HeroicCleanupTest"));
+    game.setLaunchCmd(QStringLiteral("/bin/true --user-data-dir=%1 --no-gui heroic://launch/gog/123?gui=false")
+                          .arg(tmpdir.path()));
+    model::GameFile gamefile(QStringLiteral("/tmp/heroic-cleanup-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_ok(&launcher, &ProcessLauncher::processLaunchOk);
+    QSignalSpy spy_err(&launcher, &ProcessLauncher::processLaunchError);
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+    QCOMPARE(spy_ok.count(), 1);
+    QCOMPARE(spy_err.count(), 0);
+    QCOMPARE(spy_finished.count(), 1);
+
+    QVERIFY(lingering_heroic.state() == QProcess::NotRunning || lingering_heroic.waitForFinished(1000));
+}
+
+void test_ProcessLauncher::heroic_closes_post_exit_singleton_instance()
+{
+    QTemporaryDir tmpdir;
+    QVERIFY(tmpdir.isValid());
+
+    const QString pid_file = QDir(tmpdir.path()).filePath(QStringLiteral("spawned.pid"));
+    const QString script_path = QDir(tmpdir.path()).filePath(QStringLiteral("fake-heroic.sh"));
+    {
+        QFile f(script_path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        // Simulate a launcher that leaves a detached Heroic/Dark1HGL process holding SingletonLock
+        const QByteArray script =
+            "#!/bin/sh\n"
+            "/bin/sh -c \"trap 'exit 0' TERM; while true; do sleep 0.1; done\" dark1hgl --user-data-dir="
+            + QFile::encodeName(tmpdir.path()) + " >/dev/null 2>&1 &\n"
+            "child_pid=$!\n"
+            "echo \"$child_pid\" > " + QFile::encodeName(pid_file) + "\n"
+            "ln -sfn \"testbox-${child_pid}\" " + QFile::encodeName(QDir(tmpdir.path()).filePath(QStringLiteral("SingletonLock"))) + "\n"
+            "exit 0\n";
+        QCOMPARE(f.write(script), static_cast<qint64>(script.size()));
+        f.close();
+        QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+    }
+
+    model::Game game(QStringLiteral("HeroicPostExitTest"));
+    game.setLaunchCmd(QStringLiteral("%1 --user-data-dir=%2 --no-gui heroic://launch/gog/123?gui=false")
+                          .arg(script_path, tmpdir.path()));
+    model::GameFile gamefile(QStringLiteral("/tmp/heroic-post-exit-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_ok(&launcher, &ProcessLauncher::processLaunchOk);
+    QSignalSpy spy_err(&launcher, &ProcessLauncher::processLaunchError);
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+    QCOMPARE(spy_ok.count(), 1);
+    QCOMPARE(spy_err.count(), 0);
+    QCOMPARE(spy_finished.count(), 1);
+
+    QFile pf(pid_file);
+    QVERIFY(pf.open(QIODevice::ReadOnly | QIODevice::Text));
+    const qint64 spawned_pid = QString::fromLocal8Bit(pf.readAll()).trimmed().toLongLong();
+    QVERIFY(spawned_pid > 1);
+    // ProcessLauncher's post-exit cleanup must have terminated the detached Heroic process
+    // (wait briefly for init to reap if it just exited into zombie state).
+    bool exited = false;
+    for (int i = 0; i < 40; ++i) {
+        if (::kill(static_cast<pid_t>(spawned_pid), 0) == -1) {
+            exited = true;
+            break;
+        }
+        QFile sf(QStringLiteral("/proc/%1/status").arg(spawned_pid));
+        if (!sf.open(QIODevice::ReadOnly) || sf.readAll().contains("State:\tZ")) {
+            exited = true;
+            break;
+        }
+        QTest::qWait(25);
+    }
+    QVERIFY2(exited, "Detached Heroic/Dark1HGL process was still alive after game exit");
 }
 #endif
 

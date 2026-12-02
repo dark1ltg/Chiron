@@ -28,6 +28,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlNetworkAccessManagerFactory>
+#include <QTimer>
 #include <QWindow>
 
 
@@ -84,6 +85,9 @@ void FrontendLayer::rebuild()
     m_engine->rootContext()->setContextProperty(QStringLiteral("Internal"), m_api_private);
     m_engine->load(QUrl(QStringLiteral("qrc:/frontend/main.qml")));
 
+    bringToFront();
+    QTimer::singleShot(100, this, &FrontendLayer::bringToFront);
+
     emit rebuildComplete();
 }
 
@@ -101,7 +105,8 @@ void FrontendLayer::teardown()
 
 void FrontendLayer::bringToFront()
 {
-    Q_ASSERT(m_engine);
+    if (!m_engine)
+        return;
 
     const auto root_objects = m_engine->rootObjects();
     if (root_objects.isEmpty())
@@ -111,6 +116,8 @@ void FrontendLayer::bringToFront()
     if (!window)
         return;
 
+    if (!window->isVisible())
+        window->show();
     window->raise();
     window->requestActivate();
 }

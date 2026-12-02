@@ -2,6 +2,15 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.9] — 2026-12-02
+
+### Fixed
+
+- **Heroic / Dark1HGL post-game exit & return to Chiron (`ProcessLauncher`, `FrontendLayer`)**:
+  - Detect `heroic://launch/` game launches on Linux and gracefully close any pre-existing Heroic / Dark1HGL instance holding Electron's `SingletonLock` (across `--user-data-dir`, `~/.config/dark1hgl`, `~/.config/heroic`, and Flatpak `com.heroicgameslauncher.hgl`) before spawning the `--no-gui` launch, ensuring the spawned headless instance owns the session for the entire game and exits automatically when the game closes
+  - Run the same verified `SingletonLock` / Flatpak cleanup after the game exits so Heroic / Dark1HGL never stays open or lingers in the system tray
+  - Explicitly show, raise, and activate Chiron's window when rebuilding the frontend after a game closes (plus a short post-map focus pass for Linux window managers) so the user is dropped straight back into Chiron
+
 ## [0.2.8] — 2026-12-02
 
 ### Added

@@ -30,9 +30,19 @@
 #endif
 
 #include <QDir>
+#include <QFile>
 #include <QProcessEnvironment>
-#include <QUrl>
 #include <QRegularExpression>
+#include <QStandardPaths>
+#include <QThread>
+#include <QUrl>
+
+#ifdef Q_OS_LINUX
+#include <cerrno>
+#include <csignal>
+#include <unistd.h>
+#include <vector>
+#endif
 
 
 namespace {
@@ -128,6 +138,155 @@ QString pretty_android_exception(const QString& error)
     return LOGMSG("Failed to run the launch command: %1");
 }
 #endif // Q_OS_ANDROID
+#ifdef Q_OS_LINUX
+QStringList heroic_lock_dirs(const helpers::HeroicLaunchInfo& info)
+{
+    QStringList dirs;
+    auto add_unique = [&dirs](const QString& raw_path) {
+        if (raw_path.isEmpty())
+            return;
+        const QString clean = QDir::cleanPath(raw_path);
+        if (!dirs.contains(clean))
+            dirs.append(clean);
+    };
+
+    add_unique(info.user_data_dir);
+
+    const QStringList cfg_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    const QStringList subdirs {
+        QStringLiteral("dark1hgl"),
+        QStringLiteral("Dark1HGL"),
+        QStringLiteral("heroic"),
+        QStringLiteral("Heroic"),
+    };
+    for (const QString& root : cfg_roots) {
+        for (const QString& sub : subdirs)
+            add_unique(QDir(root).filePath(sub));
+    }
+    return dirs;
+}
+
+qint64 read_singleton_lock_pid(const QString& dir_path)
+{
+    const QString lock_path = QDir(dir_path).filePath(QStringLiteral("SingletonLock"));
+    char buf[4096];
+    const ssize_t len = ::readlink(QFile::encodeName(lock_path).constData(), buf, sizeof(buf) - 1);
+    if (len <= 0)
+        return 0;
+    buf[len] = '\0';
+    return helpers::parse_singleton_lock_target(QString::fromLocal8Bit(buf, static_cast<int>(len)));
+}
+
+bool proc_pid_is_heroic(qint64 pid, const QString& expected_user_data_dir)
+{
+    if (pid <= 1 || pid == static_cast<qint64>(::getpid()))
+        return false;
+
+    const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
+    QFile status_file(proc_dir + QLatin1String("/status"));
+    if (!status_file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray status_bytes = status_file.readAll();
+    if (status_bytes.contains("State:\tZ"))
+        return false;
+
+    QString comm;
+    QFile comm_file(proc_dir + QLatin1String("/comm"));
+    if (comm_file.open(QIODevice::ReadOnly))
+        comm = QString::fromLocal8Bit(comm_file.readAll()).trimmed().toLower();
+
+    QString cmdline;
+    QFile cmd_file(proc_dir + QLatin1String("/cmdline"));
+    if (cmd_file.open(QIODevice::ReadOnly)) {
+        QByteArray raw = cmd_file.readAll();
+        raw.replace('\0', ' ');
+        cmdline = QString::fromLocal8Bit(raw).trimmed().toLower();
+    }
+
+    if (comm.contains(QLatin1String("pegasus")) || comm.contains(QLatin1String("chiron")))
+        return false;
+
+    const auto matches_name = [](const QString& text) {
+        return text.contains(QLatin1String("heroic"))
+            || text.contains(QLatin1String("dark1hgl"))
+            || text.contains(QLatin1String("dark1-hgl"));
+    };
+    if (matches_name(comm) || matches_name(cmdline))
+        return true;
+
+    if (!expected_user_data_dir.isEmpty()
+        && cmdline.contains(expected_user_data_dir.toLower())) {
+        return true;
+    }
+
+    return false;
+}
+
+bool wait_for_pids_exit(const std::vector<qint64>& pids, const QString& expected_user_data_dir, int max_wait_ms)
+{
+    constexpr int step_ms = 50;
+    for (int waited = 0; waited < max_wait_ms; waited += step_ms) {
+        bool any_alive = false;
+        for (qint64 pid : pids) {
+            if (::kill(static_cast<pid_t>(pid), 0) == 0 && proc_pid_is_heroic(pid, expected_user_data_dir)) {
+                any_alive = true;
+                break;
+            }
+        }
+        if (!any_alive)
+            return true;
+        QThread::msleep(step_ms);
+    }
+    return false;
+}
+
+void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString& phase)
+{
+    std::vector<qint64> pids;
+    for (const QString& dir : heroic_lock_dirs(info)) {
+        const qint64 pid = read_singleton_lock_pid(dir);
+        if (pid <= 1)
+            continue;
+        if (std::find(pids.begin(), pids.end(), pid) != pids.end())
+            continue;
+        if (proc_pid_is_heroic(pid, info.user_data_dir))
+            pids.push_back(pid);
+    }
+
+    if (!pids.empty()) {
+        for (qint64 pid : pids) {
+            Log::info(LOGMSG("Closing Heroic/Dark1HGL instance (%1, pid %2)").arg(phase).arg(pid));
+            ::kill(static_cast<pid_t>(pid), SIGTERM);
+        }
+
+        if (!wait_for_pids_exit(pids, info.user_data_dir, 3000)) {
+            for (qint64 pid : pids) {
+                if (::kill(static_cast<pid_t>(pid), 0) == 0 && proc_pid_is_heroic(pid, info.user_data_dir)) {
+                    Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 did not exit on SIGTERM; sending SIGKILL").arg(pid));
+                    ::kill(static_cast<pid_t>(pid), SIGKILL);
+                }
+            }
+            wait_for_pids_exit(pids, info.user_data_dir, 1000);
+        }
+    }
+
+    if (info.is_flatpak) {
+        QProcess ps;
+        ps.start(QStringLiteral("flatpak"), { QStringLiteral("ps"), QStringLiteral("--columns=application") });
+        if (ps.waitForFinished(2000)) {
+            const QString out = QString::fromLocal8Bit(ps.readAllStandardOutput());
+            if (out.contains(QLatin1String("com.heroicgameslauncher.hgl"), Qt::CaseInsensitive)) {
+                Log::info(LOGMSG("Closing Flatpak Heroic instance (%1)").arg(phase));
+                QProcess::execute(QStringLiteral("flatpak"), {
+                    QStringLiteral("kill"),
+                    QStringLiteral("com.heroicgameslauncher.hgl"),
+                });
+            }
+        }
+    }
+}
+#endif
+
 } // namespace
 
 
@@ -149,6 +308,45 @@ QString abs_workdir(const QString& workdir, const QString& base_dir, const QStri
 
     return ::clean_abs_path(QFileInfo(base_dir, workdir));
 }
+
+#ifdef Q_OS_LINUX
+HeroicLaunchInfo extract_heroic_launch_info(const QString& command, const QStringList& args)
+{
+    HeroicLaunchInfo info;
+
+    bool has_heroic_uri = false;
+    for (int i = 0; i < args.size(); ++i) {
+        const QString& arg = args.at(i);
+        if (arg.contains(QLatin1String("heroic://launch/"), Qt::CaseInsensitive))
+            has_heroic_uri = true;
+        else if (arg.startsWith(QLatin1String("--user-data-dir=")))
+            info.user_data_dir = arg.mid(QStringLiteral("--user-data-dir=").size());
+        else if (arg == QLatin1String("--user-data-dir") && i + 1 < args.size())
+            info.user_data_dir = args.at(i + 1);
+        if (arg.compare(QLatin1String("com.heroicgameslauncher.hgl"), Qt::CaseInsensitive) == 0)
+            info.is_flatpak = true;
+    }
+
+    if (!has_heroic_uri)
+        return {};
+
+    info.is_heroic_launch = true;
+    if (QFileInfo(command).fileName().compare(QLatin1String("flatpak"), Qt::CaseInsensitive) == 0)
+        info.is_flatpak = true;
+    return info;
+}
+
+qint64 parse_singleton_lock_target(const QString& target)
+{
+    const int dash = target.lastIndexOf(QChar('-'));
+    if (dash < 0 || dash + 1 >= target.size())
+        return 0;
+
+    bool ok = false;
+    const qint64 pid = target.mid(dash + 1).toLongLong(&ok);
+    return (ok && pid > 1) ? pid : 0;
+}
+#endif
 } // namespace helpers
 
 
@@ -252,6 +450,14 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
     m_process->setWorkingDirectory(workdir);
 
 #ifdef Q_OS_LINUX
+    m_heroic_launch = helpers::extract_heroic_launch_info(command, args);
+    if (m_heroic_launch.is_heroic_launch) {
+        // Ensure no pre-existing GUI/tray Heroic or Dark1HGL instance holds the
+        // Electron SingletonLock; otherwise the new --no-gui process exits
+        // immediately while the existing GUI instance stays open after the game.
+        close_heroic_instances(m_heroic_launch, QStringLiteral("before launch"));
+    }
+
     // Chiron ships as an AppImage. Child launchers (Dark1HGL AppImage, Proton,
     // native GOG start.sh) inherit LD_LIBRARY_PATH/APPDIR/etc. and then fail
     // silently or misbehave. Strip the AppImage/Qt overrides for every child.
@@ -362,6 +568,11 @@ void ProcessLauncher::onProcessFinished(int exitcode, QProcess::ExitStatus exits
             break;
     }
 
+#ifdef Q_OS_LINUX
+    if (m_heroic_launch.is_heroic_launch)
+        close_heroic_instances(m_heroic_launch, QStringLiteral("after game exit"));
+#endif
+
     afterRun();
 
     // if the frontend was kept alive, nobody else will report the finish
@@ -377,6 +588,9 @@ void ProcessLauncher::beforeRun(const QString& game_path)
 
 void ProcessLauncher::afterRun()
 {
+#ifdef Q_OS_LINUX
+    m_heroic_launch = {};
+#endif
 #ifndef Q_OS_ANDROID
     if (!m_process)
         return;
