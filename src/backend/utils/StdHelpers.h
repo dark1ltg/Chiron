@@ -25,8 +25,10 @@
     std::sort(vec.begin(), vec.end())
 
 #define VEC_REMOVE_DUPLICATES(vec) \
-    VEC_SORT(vec); \
-    vec.erase(std::unique(vec.begin(), vec.end()), vec.end())
+    do { \
+        VEC_SORT(vec); \
+        (vec).erase(std::unique((vec).begin(), (vec).end()), (vec).end()); \
+    } while (0)
 
 #define VEC_REMOVE_VALUE(vec, val) \
     vec.erase(std::remove(vec.begin(), vec.end(), val), vec.end())

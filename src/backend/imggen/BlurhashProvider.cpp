@@ -174,6 +174,8 @@ QImage BlurhashProvider::requestImage(const QString& hash_url, QSize* out_size, 
     const std::vector<float> cos_y_table = create_cos_table(components_y, img_size.height());
 
     QImage out_img(img_size, QImage::Format_RGB888);
+    if (out_img.isNull())
+        return {};
 
     for (int img_y = 0; img_y < img_size.height(); img_y++) {
         uchar* const row = out_img.scanLine(img_y);

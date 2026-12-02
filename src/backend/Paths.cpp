@@ -66,7 +66,13 @@ QString get_appconfig_dir()
 
 QString get_cache_dir()
 {
+#ifdef Q_OS_ANDROID
     QString dir_path = QSP::writableLocation(QSP::CacheLocation);
+#else
+    QString dir_path = AppSettings::general.portable
+        ? paths::app_dir_path() + QStringLiteral("/cache")
+        : QSP::writableLocation(QSP::CacheLocation);
+#endif
     remove_orgname(dir_path);
     create_dir_if_not_exists(dir_path);
     return dir_path;
@@ -104,6 +110,14 @@ QString app_dir_path()
 #elif defined(Q_OS_MACOS)
     // On Mac the executable is in an app bundle, under `Pegasus.app/Contents/MacOS/`
     return QCoreApplication::applicationDirPath() + QStringLiteral("/../../../");
+
+#elif defined(Q_OS_LINUX)
+    // When running from an AppImage, resolve portable paths beside the AppImage
+    // file rather than inside the read-only SquashFS mount.
+    const QString appimage = qEnvironmentVariable("APPIMAGE");
+    if (!appimage.isEmpty())
+        return QFileInfo(appimage).absolutePath();
+    return QCoreApplication::applicationDirPath();
 
 #else
     return QCoreApplication::applicationDirPath();

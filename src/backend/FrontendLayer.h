@@ -60,4 +60,7 @@ private:
     QQmlApplicationEngine* m_engine;
     QTimer* const m_focus_timer;
     std::unique_ptr<QQmlNetworkAccessManagerFactory> m_nam_factory;
+    bool m_tearing_down = false;
+    bool m_pending_rebuild = false;
+    bool m_pending_restore_focus = false;
 };

@@ -50,7 +50,7 @@ model::DeviceInfo::BatteryInfo query_battery()
 
     return {
         sdl_state_to_qt(sdl_state),
-        sdl_pct < 0 ? NAN : (sdl_pct / 100.f),
+        sdl_pct < 0 ? NAN : (qBound(0, sdl_pct, 100) / 100.f),
         sdl_secs,
     };
 }
@@ -104,8 +104,11 @@ void DeviceInfo::poll_battery()
     BatteryInfo new_info = query_battery();
 
     const bool state_changed = m_battery.status != new_info.status;
-    const bool value_changed = m_battery.seconds != new_info.seconds
-        || !qFuzzyCompare(m_battery.percent, new_info.percent);
+    const bool both_nan = std::isnan(m_battery.percent) && std::isnan(new_info.percent);
+    const bool pct_changed = !both_nan && (
+        std::isnan(m_battery.percent) != std::isnan(new_info.percent)
+        || !qFuzzyCompare(1.f + m_battery.percent, 1.f + new_info.percent));
+    const bool value_changed = m_battery.seconds != new_info.seconds || pct_changed;
 
     m_battery = std::move(new_info);
 

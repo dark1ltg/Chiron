@@ -25,12 +25,12 @@
 
 namespace utils {
 
-QNetworkAccessManager* create_disc_cached_nam(QObject* parent)
+QNetworkAccessManager* create_disc_cached_nam(QObject* parent, QLatin1String cache_subdir)
 {
     auto nam = new QNetworkAccessManager(parent);
     auto cache = new QNetworkDiskCache(nam);
 
-    QString cache_path = paths::writableCacheDir() + QLatin1String("/netcache");
+    QString cache_path = paths::writableCacheDir() + QLatin1Char('/') + cache_subdir;
     cache->setCacheDirectory(cache_path);
 
     nam->setCache(cache);

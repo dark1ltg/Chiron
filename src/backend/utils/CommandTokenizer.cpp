@@ -74,7 +74,7 @@ QStringList tokenize_command(const QString& str)
         const bool starts_with_quote = len > 1 && (char_is_singlequote(ch) || char_is_doublequote(ch));
         const bool fully_quoted = starts_with_quote && (ch == str.at(o_end - 1));
         const int mid_from = starts_with_quote ? o_start + 1 : o_start;
-        const int mid_len = fully_quoted ? len - 2 : len;
+        const int mid_len = fully_quoted ? len - 2 : (starts_with_quote ? len - 1 : len);
         results.append(str.midRef(mid_from, mid_len).trimmed().toString());
 
         o_start = o_end;

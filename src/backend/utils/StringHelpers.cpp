@@ -26,11 +26,13 @@
 namespace utils {
 std::string trimmed(const char* const str)
 {
+    if (!str)
+        return {};
     size_t from = 0;
     size_t to = ::strlen(str);
-    while (from < to && std::isspace(str[from]))
+    while (from < to && std::isspace(static_cast<unsigned char>(str[from])))
         from++;
-    while (from < to && std::isspace(str[to - 1]))
+    while (from < to && std::isspace(static_cast<unsigned char>(str[to - 1])))
         to--;
     return std::string(str + from, to - from);
 }

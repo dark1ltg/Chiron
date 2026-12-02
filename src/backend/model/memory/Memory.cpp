@@ -25,6 +25,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJSValue>
+#include <QSaveFile>
 #include <QStringBuilder>
 
 
@@ -51,7 +52,7 @@ void save_map_maybe(const QVariantMap& map, const QString& settings_dir, const Q
     }
 
     const QString json_path = json_path_for(settings_dir, theme_id);
-    QFile json_file(json_path);
+    QSaveFile json_file(json_path);
     if (!json_file.open(QIODevice::WriteOnly)) {
         Log::warning(LOGMSG("could not save theme settings file `%1`: %2")
             .arg(json_path, json_file.errorString()));
@@ -59,7 +60,7 @@ void save_map_maybe(const QVariantMap& map, const QString& settings_dir, const Q
     }
 
     const auto json_doc = QJsonDocument::fromVariant(map);
-    if (json_file.write(json_doc.toJson(QJsonDocument::Compact)) < 0) {
+    if (json_file.write(json_doc.toJson(QJsonDocument::Compact)) < 0 || !json_file.commit()) {
         Log::warning(LOGMSG("failed to write theme settings file `%1`: %2")
             .arg(json_path, json_file.errorString()));
     }

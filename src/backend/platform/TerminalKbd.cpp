@@ -44,8 +44,15 @@ namespace {
 
 void TerminalKbd::on_startup()
 {
-    m_tty = ::isatty(0) ? 0 : -1;
-    ::ioctl(m_tty, KDGKBMODE, &m_old_kbd_mode);
+    if (!::isatty(0)) {
+        m_tty = -1;
+        return;
+    }
+    if (::ioctl(0, KDGKBMODE, &m_old_kbd_mode) != 0) {
+        m_tty = -1;
+        return;
+    }
+    m_tty = 0;
 }
 
 void TerminalKbd::enable()

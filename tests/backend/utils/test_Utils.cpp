@@ -35,6 +35,7 @@ private slots:
 
     void trimmed_str();
     void trimmed_str_data();
+    void trimmed_nullptr();
 
     void abspath();
     void abspath_data();
@@ -61,6 +62,7 @@ void test_Utils::tokenize_command_data()
     QTest::newRow("quoted 3") << QString("\"test cmd\"\"a b\"'c'") << QStringList({"test cmd","a b", "c"});
     QTest::newRow("missing quote pair 1") << QString("test 'cmd") << QStringList({"test", "cmd"});
     QTest::newRow("missing quote pair 2") << QString("test \"cmd") << QStringList({"test", "cmd"});
+    QTest::newRow("missing quote pair with spaces") << QString("test 'cmd arg") << QStringList({"test", "cmd arg"});
     QTest::newRow("in-string quotes") << QString("test'cmd\" a'b  c' d") << QStringList({"test'cmd\"","a'b","c'","d"});
     QTest::newRow("whitespaces") << QString("  ' test cmd\t'  a\t \"b  c \"  d ") << QStringList({"test cmd","a","b  c","d"});
     QTest::newRow("issue962") << QString("cmd \"param='something with spaces'\"") << QStringList({"cmd", "param='something with spaces'"});
@@ -106,6 +108,12 @@ void test_Utils::trimmed_str_data()
     QTest::newRow("right") << "test   " << "test";
     QTest::newRow("both") << "   test   " << "test";
     QTest::newRow("none") << "test" << "test";
+    QTest::newRow("non-ascii") << QString::fromUtf8("  \xC3\xA9t\xC3\xA9  ") << QString::fromUtf8("\xC3\xA9t\xC3\xA9");
+}
+
+void test_Utils::trimmed_nullptr()
+{
+    QCOMPARE(utils::trimmed(nullptr), std::string());
 }
 
 void test_Utils::abspath_data()

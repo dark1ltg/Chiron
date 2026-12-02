@@ -238,6 +238,7 @@ void Log::init_qttest()
 
 void Log::close()
 {
+    qInstallMessageHandler(nullptr);
     const QMutexLocker lock(&log_mutex());
     m_sinks.clear();
 }

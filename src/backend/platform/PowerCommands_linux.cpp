@@ -49,7 +49,14 @@ bool dbus_call(const char* const service, const char* const path, const char* co
     QProcess process;
     process.start(program, args, QProcess::ReadOnly);
 
-    const bool success = process.waitForFinished(5000);
+    const bool finished = process.waitForFinished(5000);
+    if (!finished) {
+        process.kill();
+        process.waitForFinished(1000);
+    }
+    const bool success = finished
+        && process.exitStatus() == QProcess::NormalExit
+        && process.exitCode() == 0;
     if (!success) {
         Log::warning(LOGMSG("Requesting `%1` from D-Bus service failed.").arg(message));
     }

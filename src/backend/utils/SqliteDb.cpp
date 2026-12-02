@@ -40,6 +40,30 @@ SqliteDb::SqliteDb(const QString& db_path)
     m_db.setDatabaseName(db_path);
 }
 
+SqliteDb::SqliteDb(SqliteDb&& other) noexcept
+    : m_db(other.m_db)
+{
+    other.m_db = QSqlDatabase();
+}
+
+SqliteDb& SqliteDb::operator=(SqliteDb&& other) noexcept
+{
+    if (this == &other)
+        return *this;
+
+    const QString old_connection = m_db.connectionName();
+    if (!old_connection.isEmpty()) {
+        if (m_db.isOpen())
+            m_db.rollback();
+        m_db = QSqlDatabase();
+        QSqlDatabase::removeDatabase(old_connection);
+    }
+
+    m_db = other.m_db;
+    other.m_db = QSqlDatabase();
+    return *this;
+}
+
 SqliteDb::~SqliteDb()
 {
     const QString connection = m_db.connectionName();

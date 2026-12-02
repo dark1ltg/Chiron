@@ -34,6 +34,8 @@ ApiObject::ApiObject(const backend::CliArgs&, QObject* parent)
 
 void ApiObject::clearGameData()
 {
+    m_launch_game_file = nullptr;
+
     Q_ASSERT(m_collections);
     std::vector<model::Collection*> old_collections = m_collections->entries();
     m_collections->update({});
@@ -105,6 +107,11 @@ void ApiObject::onGameLaunchOk()
 void ApiObject::onGameLaunchError(QString msg)
 {
     m_launch_game_file = nullptr;
+    emit eventLaunchError(msg);
+}
+
+void ApiObject::onGameRuntimeError(QString msg)
+{
     emit eventLaunchError(msg);
 }
 

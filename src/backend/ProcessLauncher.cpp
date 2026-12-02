@@ -338,8 +338,6 @@ void kill_verified_heroic_children(qint64 parent_pid)
 
 void pump_ui_sleep(int step_ms)
 {
-    if (QCoreApplication::instance())
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, step_ms);
     QThread::msleep(step_ms);
 }
 
@@ -767,11 +765,21 @@ void ProcessLauncher::drainHeroicOutput()
     std::fwrite(chunk.constData(), 1, static_cast<size_t>(chunk.size()), stderr);
     std::fflush(stderr);
 
+    constexpr int MAX_STDOUT_BUF_LEN = 16 * 1024;
     m_heroic_stdout_buf += QString::fromLocal8Bit(chunk);
-    int nl = -1;
-    while ((nl = m_heroic_stdout_buf.indexOf(QChar('\n'))) >= 0) {
-        const QString line = m_heroic_stdout_buf.left(nl);
-        m_heroic_stdout_buf.remove(0, nl + 1);
+    const auto next_line_break = [](const QString& buf) {
+        const int nl = buf.indexOf(QChar('\n'));
+        const int cr = buf.indexOf(QChar('\r'));
+        if (nl < 0)
+            return cr;
+        if (cr < 0)
+            return nl;
+        return qMin(nl, cr);
+    };
+    int brk = -1;
+    while ((brk = next_line_break(m_heroic_stdout_buf)) >= 0) {
+        const QString line = m_heroic_stdout_buf.left(brk);
+        m_heroic_stdout_buf.remove(0, brk + 1);
         if (m_heroic_fatal_error.isEmpty()) {
             const QString err = helpers::detect_heroic_fatal_launch_error(line);
             if (!err.isEmpty()) {
@@ -782,6 +790,8 @@ void ProcessLauncher::drainHeroicOutput()
             }
         }
     }
+    if (m_heroic_stdout_buf.length() > MAX_STDOUT_BUF_LEN)
+        m_heroic_stdout_buf.remove(0, m_heroic_stdout_buf.length() - MAX_STDOUT_BUF_LEN);
 }
 
 void ProcessLauncher::onHeroicOutputReady()

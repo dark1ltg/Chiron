@@ -80,6 +80,7 @@ public slots:
     // game launch communication
     void onGameLaunchOk();
     void onGameLaunchError(QString);
+    void onGameRuntimeError(QString);
     void onGameProcessFinished();
 
     // setting changes

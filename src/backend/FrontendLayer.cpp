@@ -72,7 +72,18 @@ FrontendLayer::~FrontendLayer()
 
 void FrontendLayer::rebuild(bool restore_focus)
 {
-    Q_ASSERT(!m_engine);
+    if (m_tearing_down) {
+        m_pending_rebuild = true;
+        m_pending_restore_focus = restore_focus;
+        return;
+    }
+    if (m_engine) {
+        if (restore_focus) {
+            bringToFront();
+            m_focus_timer->start(100);
+        }
+        return;
+    }
     m_focus_timer->stop();
 
     m_engine = new QQmlApplicationEngine(this);
@@ -100,15 +111,29 @@ void FrontendLayer::rebuild(bool restore_focus)
 
 void FrontendLayer::teardown()
 {
-    Q_ASSERT(m_engine);
+    if (!m_engine)
+        return;
     m_focus_timer->stop();
+    m_tearing_down = true;
+    m_pending_rebuild = false;
+    m_pending_restore_focus = false;
 
-    // signal forwarding
-    connect(m_engine, &QQmlApplicationEngine::destroyed,
-            this, &FrontendLayer::teardownComplete);
-
-    m_engine->deleteLater();
+    QQmlApplicationEngine* const old_engine = m_engine;
     m_engine = nullptr;
+
+    connect(old_engine, &QQmlApplicationEngine::destroyed, this, [this]() {
+        m_tearing_down = false;
+        if (m_pending_rebuild) {
+            const bool restore = m_pending_restore_focus;
+            m_pending_rebuild = false;
+            m_pending_restore_focus = false;
+            rebuild(restore);
+            return;
+        }
+        emit teardownComplete();
+    });
+
+    old_engine->deleteLater();
 }
 
 void FrontendLayer::bringToFront()

@@ -22,7 +22,9 @@
 #include "utils/HashMap.h"
 
 #include <QDirIterator>
+#include <QFileInfo>
 #include <QProcess>
+#include <QSet>
 #include <QString>
 #include <QStringBuilder>
 #include <vector>
@@ -41,19 +43,29 @@ std::vector<QString> find_scripts_in(const QString& dirname)
     constexpr auto filters = QDir::Files | QDir::Readable | QDir::Executable | QDir::NoDotAndDotDot;
     #endif
 
-    constexpr auto flags = QDirIterator::Subdirectories | QDirIterator::FollowSymlinks;
+    constexpr auto flags = QDirIterator::Subdirectories;
 
     Q_ASSERT(!dirname.isEmpty());
 
     std::vector<QString> all_scripts;
+    QSet<QString> seen_scripts;
 
     for (const QString& configdir : paths::configDirs()) {
         const QString scriptdir = configdir % QStringLiteral("/scripts/") % dirname;
+        if (!QFileInfo::exists(scriptdir))
+            continue;
 
         std::vector<QString> local_scripts;
         QDirIterator scripdir_it(scriptdir, filters, flags);
-        while (scripdir_it.hasNext())
-            local_scripts.emplace_back(scripdir_it.next());
+        while (scripdir_it.hasNext()) {
+            const QString path = scripdir_it.next();
+            const QString canonical = QFileInfo(path).canonicalFilePath();
+            const QString key = canonical.isEmpty() ? path : canonical;
+            if (seen_scripts.contains(key))
+                continue;
+            seen_scripts.insert(key);
+            local_scripts.emplace_back(path);
+        }
 
         std::sort(local_scripts.begin(), local_scripts.end());
         all_scripts.insert(all_scripts.end(),
@@ -101,8 +113,21 @@ void execute_all(const std::vector<QString>& paths, const QStringList& args)
         proc.setProcessEnvironment(env);
         #endif
         proc.start(paths[i], args);
-        if (proc.waitForStarted(-1))
-            proc.waitForFinished(-1);
+        if (!proc.waitForStarted(5000)) {
+            Log::warning(LOGMSG("Failed to start script `%1`: %2").arg(paths[i], proc.errorString()));
+            continue;
+        }
+        if (!proc.waitForFinished(30000)) {
+            Log::warning(LOGMSG("Script `%1` timed out after 30s; terminating").arg(paths[i]));
+            proc.terminate();
+            if (!proc.waitForFinished(2000)) {
+                proc.kill();
+                proc.waitForFinished(1000);
+            }
+        }
+        else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+            Log::warning(LOGMSG("Script `%1` exited with code %2").arg(paths[i]).arg(proc.exitCode()));
+        }
         #endif
     }
 }

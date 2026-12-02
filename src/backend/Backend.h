@@ -19,6 +19,8 @@
 
 #include "CliArgs.h"
 
+#include <QString>
+
 namespace model { class ApiObject; }
 namespace model { class Internal; }
 class FrontendLayer;
@@ -51,11 +53,13 @@ private:
     ProcessLauncher* m_launcher;
     ProviderManager* m_providerman;
     QTimer* m_hide_timer;
+    QString m_pending_runtime_error;
 
     void onScanRequested(bool force_refresh = false);
     void onScanFinished();
     void onFavoritesChanged();
     void onProcessLaunched();
+    void onProcessRuntimeError(const QString& msg);
     void onProcessFinished();
 };
 

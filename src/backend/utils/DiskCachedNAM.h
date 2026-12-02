@@ -17,12 +17,14 @@
 
 #pragma once
 
+#include <QLatin1String>
+
 class QNetworkAccessManager;
 class QObject;
 
 
 namespace utils {
 
-QNetworkAccessManager* create_disc_cached_nam(QObject* parent);
+QNetworkAccessManager* create_disc_cached_nam(QObject* parent, QLatin1String cache_subdir = QLatin1String("netcache"));
 
 } // namespace utils

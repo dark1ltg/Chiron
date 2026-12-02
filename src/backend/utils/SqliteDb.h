@@ -30,7 +30,10 @@ public:
     explicit SqliteDb(const QString& db_path);
     ~SqliteDb();
 
-    MOVE_ONLY(SqliteDb)
+    SqliteDb(const SqliteDb&) = delete;
+    SqliteDb& operator=(const SqliteDb&) = delete;
+    SqliteDb(SqliteDb&& other) noexcept;
+    SqliteDb& operator=(SqliteDb&& other) noexcept;
 
     bool open() { return m_db.open(); }
     bool startTransaction() { return m_db.transaction(); }

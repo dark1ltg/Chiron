@@ -214,6 +214,9 @@ Backend::Backend(const CliArgs& args)
     QObject::connect(m_launcher, &ProcessLauncher::processLaunchError,
                      m_api_public, &model::ApiObject::onGameLaunchError);
 
+    QObject::connect(m_launcher, &ProcessLauncher::processRuntimeError,
+                     [this](const QString& msg){ onProcessRuntimeError(msg); });
+
     QObject::connect(m_launcher, &ProcessLauncher::processLaunchOk,
                      [this](){ onProcessLaunched(); });
 
@@ -299,6 +302,8 @@ void Backend::onFavoritesChanged()
 
 void Backend::onProcessLaunched()
 {
+    m_pending_runtime_error.clear();
+
     int delay_sec = AppSettings::general.hide_delay_after_launch;
     if (delay_sec != 0 && platform_requires_hiding()) {
         Log::info(LOGMSG("This platform allows only one program on the screen, hiding Pegasus immediately"));
@@ -319,6 +324,19 @@ void Backend::onProcessLaunched()
     m_api_private->gamepad().stop();
 }
 
+void Backend::onProcessRuntimeError(const QString& msg)
+{
+    if (msg.isEmpty())
+        return;
+
+    if (m_frontend->isLoaded()) {
+        m_api_public->onGameRuntimeError(msg);
+    }
+    else {
+        m_pending_runtime_error = msg;
+    }
+}
+
 void Backend::onProcessFinished()
 {
     m_hide_timer->stop();
@@ -327,6 +345,14 @@ void Backend::onProcessFinished()
         m_frontend->bringToFront();
     else
         m_frontend->rebuild(/*restore_focus=*/true);
+
+    if (!m_pending_runtime_error.isEmpty()) {
+        const QString err = m_pending_runtime_error;
+        m_pending_runtime_error.clear();
+        QTimer::singleShot(0, m_api_public, [api = m_api_public, err]() {
+            api->onGameRuntimeError(err);
+        });
+    }
 
     m_api_private->gamepad().start(m_args);
 }
