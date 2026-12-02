@@ -26,27 +26,34 @@
 
 
 namespace {
-void fill_metadata_from_cache(HashMap<QString, model::Game*>& gogid_game_map, const providers::gog::Metadata& metahelper)
+HashMap<QString, providers::gog::Metadata::CacheStatus> fill_metadata_from_cache(
+    HashMap<QString, model::Game*>& gogid_game_map,
+    const providers::gog::Metadata& metahelper)
 {
+    HashMap<QString, providers::gog::Metadata::CacheStatus> pending_status;
     std::vector<QString> found_gogids;
     found_gogids.reserve(gogid_game_map.size());
 
-    // TODO: C++17
     for (const auto& entry : gogid_game_map) {
         const QString& gogid = entry.first;
         model::Game& game = *entry.second;
 
-        const bool found = metahelper.fill_from_cache(gogid, game);
-        if (found)
+        const auto status = metahelper.fill_from_cache(gogid, game);
+        if (status.complete())
             found_gogids.emplace_back(gogid);
+        else
+            pending_status.emplace(gogid, status);
     }
 
     for (const QString& gogid : found_gogids)
         gogid_game_map.erase(gogid);
+
+    return pending_status;
 }
 
 void fill_metadata_from_network(
     const HashMap<QString, model::Game*>& gogid_game_map,
+    const HashMap<QString, providers::gog::Metadata::CacheStatus>& pending_status,
     const providers::gog::Metadata& metahelper,
     providers::SearchContext& sctx)
 {
@@ -56,11 +63,14 @@ void fill_metadata_from_network(
     if (!sctx.has_network())
         return;
 
-    // TODO: C++17
     for (const auto& entry : gogid_game_map) {
         const QString& gogid = entry.first;
         model::Game* const game = entry.second;
-        metahelper.fill_from_network(gogid, *game, sctx);
+        const auto it = pending_status.find(gogid);
+        const auto status = (it != pending_status.cend())
+            ? it->second
+            : providers::gog::Metadata::CacheStatus {};
+        metahelper.fill_from_network(gogid, *game, sctx, status);
     }
 }
 } // namespace
@@ -82,8 +92,8 @@ Provider& GogProvider::run(SearchContext& sctx)
         return *this;
 
     const Metadata metahelper(display_name());
-    fill_metadata_from_cache(gogid_game_map, metahelper);
-    fill_metadata_from_network(gogid_game_map, metahelper, sctx);
+    const auto pending_status = fill_metadata_from_cache(gogid_game_map, metahelper);
+    fill_metadata_from_network(gogid_game_map, pending_status, metahelper, sctx);
 
     return *this;
 }

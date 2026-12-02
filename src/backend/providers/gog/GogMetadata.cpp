@@ -44,7 +44,7 @@ QString normalize_gog_image_url(const QString& raw)
     return raw;
 }
 
-bool apply_api_json(const QString&, model::Game& game, const QJsonDocument& json)
+bool apply_api_json(const QString& gogid, model::Game& game, const QJsonDocument& json)
 {
     if (json.isNull())
         return false;
@@ -53,11 +53,14 @@ bool apply_api_json(const QString&, model::Game& game, const QJsonDocument& json
     if (json_root.isEmpty())
         return false;
 
+    const QString api_title = json_root[QLatin1String("title")].toString().trimmed();
+    if (!api_title.isEmpty() && (game.title().isEmpty() || game.title() == gogid))
+        game.setTitle(api_title);
 
     const auto desc = json_root[QLatin1String("description")].toObject();
     if (!desc.isEmpty()) {
-        game.setSummary(desc[QLatin1String("lead")].toString().replace('\n', ' '))
-            .setDescription(desc[QLatin1String("full")].toString().replace('\n', ' '));
+        game.setSummary(providers::html_to_plain_text(desc[QLatin1String("lead")].toString()))
+            .setDescription(providers::html_to_plain_text(desc[QLatin1String("full")].toString()));
     }
 
     const auto date_raw = json_root[QLatin1String("release_date")].toString();
@@ -70,7 +73,9 @@ bool apply_api_json(const QString&, model::Game& game, const QJsonDocument& json
 
     const auto images = json_root[QLatin1String("images")].toObject();
     if (!images.isEmpty()) {
-        const QString box_front = normalize_gog_image_url(images[QLatin1String("logo2x")].toString());
+        QString box_front = normalize_gog_image_url(images[QLatin1String("logo2x")].toString());
+        if (box_front.isEmpty())
+            box_front = normalize_gog_image_url(images[QLatin1String("logo")].toString());
         const QString background = normalize_gog_image_url(images[QLatin1String("background")].toString());
         const QString logo = normalize_gog_image_url(images[QLatin1String("icon")].toString());
 
@@ -104,9 +109,14 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
     if (json_root.isEmpty())
         return false;
 
+    // A valid embed response contains a "products" array (even if empty when GOG's
+    // embed search doesn't index this numeric product ID). Treat valid responses as
+    // cacheable so we don't re-hammer embed.gog.com on every scan.
+    const QJsonValue products_val = json_root[QLatin1String("products")];
+    if (!products_val.isArray())
+        return false;
 
-    bool found = false;
-    const auto products = json_root[QLatin1String("products")].toArray();
+    const auto products = products_val.toArray();
     for (const auto& products_entry : products) {
         const auto product = products_entry.toObject();
 
@@ -114,8 +124,6 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
         const qint64 id = product[QLatin1String("id")].toVariant().toLongLong(&ok);
         if (!ok || id <= 0 || QString::number(id) != gogid)
             continue;
-
-        found = true;
 
         const QString developer = product[QLatin1String("developer")].toString();
         if (!developer.isEmpty())
@@ -133,7 +141,7 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
         }
     }
 
-    return found;
+    return true;
 }
 } // namespace
 
@@ -148,26 +156,30 @@ Metadata::Metadata(QString log_tag)
     , m_json_embed_suffix(QStringLiteral("_embed"))
 {}
 
-bool Metadata::fill_from_cache(const QString& gogid, model::Game& game) const
+Metadata::CacheStatus Metadata::fill_from_cache(const QString& gogid, model::Game& game) const
 {
+    CacheStatus status;
     const QString entry_api = gogid + m_json_api_suffix;
     const QString entry_embed = gogid + m_json_embed_suffix;
 
     const auto json_api = providers::read_json_from_cache(m_log_tag, m_json_cache_dir, entry_api);
-    const bool json_api_success = apply_api_json(gogid, game, json_api);
-    if (!json_api_success)
+    status.api_cached = apply_api_json(gogid, game, json_api);
+    if (!status.api_cached && !json_api.isNull())
         providers::delete_cached_json(m_log_tag, m_json_cache_dir, entry_api);
 
     const auto json_embed = providers::read_json_from_cache(m_log_tag, m_json_cache_dir, entry_embed);
-    const bool json_embed_success = apply_embed_json(gogid, game, json_embed);
-    if (!json_embed_success)
+    status.embed_cached = apply_embed_json(gogid, game, json_embed);
+    if (!status.embed_cached && !json_embed.isNull())
         providers::delete_cached_json(m_log_tag, m_json_cache_dir, entry_embed);
 
-    return json_api_success && json_embed_success;
+    return status;
 }
 
-void Metadata::fill_from_network(const QString& gogid, model::Game& game, SearchContext& sctx) const
+void Metadata::fill_from_network(const QString& gogid, model::Game& game, SearchContext& sctx, const CacheStatus& cached) const
 {
+    if (cached.complete())
+        return;
+
     static const QRegularExpression numeric_id_re(QStringLiteral(R"(^\d+$)"));
     if (!numeric_id_re.match(gogid).hasMatch()) {
         Log::warning(m_log_tag, LOGMSG("Skipping online metadata lookup for non-numeric GOG ID `%1`").arg(gogid));
@@ -181,21 +193,27 @@ void Metadata::fill_from_network(const QString& gogid, model::Game& game, Search
     if (Q_UNLIKELY(!api_url.isValid() || !embed_url.isValid()))
         return;
 
-    // TODO: C++17
     using JsonCallback = std::function<bool(const QString&, model::Game&, const QJsonDocument&)>;
-    const std::array<std::tuple<QUrl, QString, JsonCallback>, 2> requests {
-        std::make_tuple(api_url, m_json_api_suffix, apply_api_json),
-        std::make_tuple(embed_url, m_json_embed_suffix, apply_embed_json),
+    struct RequestSpec {
+        QUrl url;
+        QString suffix;
+        JsonCallback callback;
+        bool already_cached;
     };
+    const std::array<RequestSpec, 2> requests {{
+        { api_url, m_json_api_suffix, apply_api_json, cached.api_cached },
+        { embed_url, m_json_embed_suffix, apply_embed_json, cached.embed_cached },
+    }};
 
-    // TODO: C++17
     model::Game* const game_ptr = &game;
     QString log_tag = m_log_tag;
     QString json_cache_dir = m_json_cache_dir;
-    for (const auto& triplet : requests) {
-        const QString json_suffix = std::get<1>(triplet);
-        const JsonCallback& json_callback = std::get<2>(triplet);
-        sctx.schedule_download(std::get<0>(triplet), [log_tag, json_cache_dir, gogid, game_ptr, json_suffix, json_callback](QNetworkReply* const reply){
+    for (const auto& spec : requests) {
+        if (spec.already_cached)
+            continue;
+        const QString json_suffix = spec.suffix;
+        const JsonCallback& json_callback = spec.callback;
+        sctx.schedule_download(spec.url, [log_tag, json_cache_dir, gogid, game_ptr, json_suffix, json_callback](QNetworkReply* const reply){
             if (reply->error()) {
                 Log::warning(log_tag, LOGMSG("Downloading metadata for `%1` failed: %2")
                     .arg(game_ptr->title(), reply->errorString()));

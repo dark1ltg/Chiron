@@ -21,6 +21,7 @@
 #include "Paths.h"
 #include "model/gaming/Collection.h"
 #include "model/gaming/Game.h"
+#include "providers/ProviderUtils.h"
 #include "providers/SearchContext.h"
 #include "utils/CommandTokenizer.h"
 #include "utils/MoveOnly.h"
@@ -139,16 +140,24 @@ bool is_wrapper_token(const QString& token)
 
 QStringList appimage_search_roots()
 {
+    const QString home = paths::homePath();
     QStringList roots {
-        paths::homePath() + QStringLiteral("/Applications"),
-        paths::homePath() + QStringLiteral("/AppImages"),
-        paths::homePath() + QStringLiteral("/Games"),
-        paths::homePath() + QStringLiteral("/bin"),
-        paths::homePath() + QStringLiteral("/.local/bin"),
+        home + QStringLiteral("/Applications"),
+        home + QStringLiteral("/AppImages"),
+        home + QStringLiteral("/appimages"),
+        home + QStringLiteral("/Games"),
+        home + QStringLiteral("/bin"),
+        home + QStringLiteral("/.local/bin"),
         QStringLiteral("/opt"),
-        paths::homePath() + QStringLiteral("/Downloads"),
-        paths::homePath() + QStringLiteral("/Desktop"),
+        home + QStringLiteral("/Downloads"),
+        home + QStringLiteral("/Desktop"),
     };
+    const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (!downloads.isEmpty())
+        roots << downloads;
+    const QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+    if (!desktop.isEmpty())
+        roots << desktop;
     roots.removeDuplicates();
     return roots;
 }
@@ -281,15 +290,21 @@ QStringList tokenize_desktop_exec(const QString& exec)
 
 QString resolve_helper_path(const QString& candidate)
 {
-    if (candidate.isEmpty())
+    QString trimmed = candidate.trimmed();
+    if (trimmed.isEmpty())
         return {};
-    if (candidate.contains(QLatin1Char('/'))) {
-        const QFileInfo finfo(candidate);
-        if (finfo.exists() && finfo.isExecutable())
+    if (trimmed == QLatin1String("~")) {
+        trimmed = paths::homePath();
+    } else if (trimmed.startsWith(QLatin1String("~/"))) {
+        trimmed = paths::homePath() + trimmed.mid(1);
+    }
+    if (trimmed.contains(QLatin1Char('/'))) {
+        const QFileInfo finfo(trimmed);
+        if (finfo.exists() && finfo.isFile() && finfo.isExecutable())
             return finfo.absoluteFilePath();
         return {};
     }
-    return QStandardPaths::findExecutable(candidate);
+    return QStandardPaths::findExecutable(trimmed);
 }
 
 struct DiscoveredHelpers {
@@ -497,8 +512,7 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
         % QLatin1String("/.var/app/")
         % HEROIC_FLATPAK_PKG
         % QLatin1String("/config/heroic/");
-    const QString flatpak_bin = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
-    if (QFileInfo::exists(flatpak_cfg) && !flatpak_bin.isEmpty())
+    if (QFileInfo::exists(flatpak_cfg) && providers::is_flatpak_app_installed(HEROIC_FLATPAK_PKG))
         out.flatpak_prefix = QLatin1String("flatpak run ") % HEROIC_FLATPAK_PKG;
 
     if (out.empty()) {
@@ -691,7 +705,17 @@ QString build_heroic_launch_cmd(
 
     // Nested AppImage→AppImage launches (Chiron AppImage starting Dark1HGL
     // AppImage) often fail FUSE mounts; extract-and-run avoids a silent no-op.
-    const bool helper_is_appimage = launch_prefix.contains(QLatin1String(".AppImage"), Qt::CaseInsensitive);
+    const QStringList prefix_tokens = ::utils::tokenize_command(launch_prefix);
+    bool helper_is_appimage = false;
+    if (!prefix_tokens.isEmpty()) {
+        const QString& exe_token = prefix_tokens.first();
+        helper_is_appimage = is_appimage_path(exe_token);
+        if (!helper_is_appimage && exe_token.contains(QLatin1Char('/'))) {
+            const QString canonical = QFileInfo(exe_token).canonicalFilePath();
+            if (!canonical.isEmpty())
+                helper_is_appimage = is_appimage_path(canonical);
+        }
+    }
     QString cmd = launch_prefix;
     if (helper_is_appimage)
         cmd += QLatin1String(" --appimage-extract-and-run");
@@ -805,7 +829,9 @@ void append_heroic_entries(
             QString exe = install_path;
             const QString relative_exe = normalize_install_path(obj.value(QLatin1String("executable")).toString());
             if (!path_missing && !relative_exe.isEmpty()) {
-                const QString candidate = install_path + QChar('/') + relative_exe;
+                const QString candidate = QFileInfo(relative_exe).isAbsolute()
+                    ? relative_exe
+                    : (install_path + QChar('/') + relative_exe);
                 if (QFileInfo::exists(candidate))
                     exe = candidate;
             }
@@ -946,12 +972,15 @@ std::vector<GogEntry> find_game_entries(
 
                 QString line;
                 unsigned short lineno = 0;
-                while (stream.readLineInto(&line, 256) && lineno <= 3) {
-                    if (lineno == 0 && !line.isEmpty())
-                        entry.name = line;
+                // Older GOG Linux installers put the numeric product ID on line 3;
+                // newer installers put the locale (e.g. "en-US") on line 3 and the ID on line 4.
+                while (stream.readLineInto(&line, 256) && lineno <= 6) {
+                    const QString trimmed = line.trimmed();
+                    if (lineno == 0 && !trimmed.isEmpty())
+                        entry.name = trimmed;
 
-                    if (lineno == 3 && re_numeric.match(line).hasMatch())
-                        entry.id = line;
+                    if (entry.id.isEmpty() && lineno >= 3 && re_numeric.match(trimmed).hasMatch())
+                        entry.id = trimmed;
 
                     lineno++;
                 }

@@ -25,12 +25,21 @@ namespace providers { class SearchContext; }
 namespace providers {
 namespace gog {
 
+struct MetadataCacheStatus {
+    bool api_cached = false;
+    bool embed_cached = false;
+
+    bool complete() const { return api_cached && embed_cached; }
+};
+
 class Metadata {
 public:
+    using CacheStatus = MetadataCacheStatus;
+
     explicit Metadata(QString);
 
-    bool fill_from_cache(const QString&, model::Game&) const;
-    void fill_from_network(const QString&, model::Game&, SearchContext&) const;
+    CacheStatus fill_from_cache(const QString&, model::Game&) const;
+    void fill_from_network(const QString&, model::Game&, SearchContext&, const CacheStatus& = {}) const;
 
     const QString& log_tag() const { return m_log_tag; }
 

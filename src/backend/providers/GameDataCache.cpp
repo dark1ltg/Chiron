@@ -21,6 +21,7 @@
 #include "Log.h"
 #include "Paths.h"
 #include "Provider.h"
+#include "ProviderUtils.h"
 #include "SearchContext.h"
 #include "model/ObjectListModel.h"
 #include "model/gaming/Assets.h"
@@ -40,10 +41,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTextStream>
 
 namespace {
 constexpr int CACHE_SCHEMA_VERSION = 5;
@@ -266,6 +269,140 @@ void add_heroic_fingerprints(QJsonArray& out)
     for (const QString& path : helper_paths)
         add_file_fingerprint(out, path);
 }
+
+void collect_steam_vdf_dirs(const QString& vdf_path, QStringList& out_steamapps)
+{
+    QFile vdf(vdf_path);
+    if (!vdf.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+
+    static const QRegularExpression rx_base(QStringLiteral(R""("BaseInstallFolder_\d+"\s+"([^"]+)")""), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_idx(QStringLiteral(R""("\d+"\s+"([^"]+)")""), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_path(QStringLiteral(R""("path"\s+"([^"]+)")""), QRegularExpression::CaseInsensitiveOption);
+
+    QTextStream stream(&vdf);
+    stream.setCodec("UTF-8");
+    while (!stream.atEnd()) {
+        const QString line = stream.readLine();
+        for (const QRegularExpression* rx : { &rx_base, &rx_idx, &rx_path }) {
+            const auto match = rx->match(line);
+            if (!match.hasMatch())
+                continue;
+            QString base_path = match.captured(1);
+            if (!base_path.contains(QChar('/')) && !base_path.contains(QChar('\\')))
+                continue;
+            base_path.replace(QLatin1String("\\\\"), QLatin1String("/"));
+            out_steamapps.append(QDir::cleanPath(base_path) + QLatin1String("/steamapps"));
+            break;
+        }
+    }
+}
+
+void add_steam_fingerprints(QJsonArray& out)
+{
+    QStringList steam_roots;
+    if (providers::is_flatpak_app_installed(QStringLiteral("com.valvesoftware.Steam")))
+        steam_roots << providers::steam_flatpak_data_dir();
+
+    const QStringList std_paths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    for (const QString& dir : std_paths)
+        steam_roots << (dir + QLatin1String("/Steam"));
+    steam_roots << (paths::homePath() + QLatin1String("/.steam/steam"));
+
+    QSet<QString> seen_roots;
+    QStringList steamapps_dirs;
+    QStringList tracked_files;
+
+    for (const QString& raw_root : qAsConst(steam_roots)) {
+        const QFileInfo root_fi(raw_root);
+        if (!root_fi.exists() || !root_fi.isDir())
+            continue;
+        const QString canonical = root_fi.canonicalFilePath();
+        const QString key = canonical.isEmpty() ? QDir::cleanPath(raw_root) : canonical;
+        if (seen_roots.contains(key))
+            continue;
+        seen_roots.insert(key);
+
+        const QDir root_dir(key);
+        const QString config_vdf = root_dir.absoluteFilePath(QStringLiteral("config/config.vdf"));
+        const QString config_lib_vdf = root_dir.absoluteFilePath(QStringLiteral("config/libraryfolders.vdf"));
+        const QString steamapps_dir = root_dir.absoluteFilePath(QStringLiteral("steamapps"));
+        const QString steamapps_lib_vdf = QDir(steamapps_dir).absoluteFilePath(QStringLiteral("libraryfolders.vdf"));
+
+        tracked_files << config_vdf << config_lib_vdf << steamapps_lib_vdf;
+        steamapps_dirs << steamapps_dir;
+        collect_steam_vdf_dirs(config_vdf, steamapps_dirs);
+        collect_steam_vdf_dirs(config_lib_vdf, steamapps_dirs);
+        collect_steam_vdf_dirs(steamapps_lib_vdf, steamapps_dirs);
+    }
+
+    QSet<QString> seen_steamapps;
+    for (const QString& dir_path : qAsConst(steamapps_dirs)) {
+        const QFileInfo dir_fi(dir_path);
+        if (!dir_fi.exists() || !dir_fi.isDir())
+            continue;
+        const QString canonical = dir_fi.canonicalFilePath();
+        const QString key = canonical.isEmpty() ? QDir::cleanPath(dir_path) : canonical;
+        if (seen_steamapps.contains(key))
+            continue;
+        seen_steamapps.insert(key);
+
+        QDirIterator it(key, QStringList { QStringLiteral("appmanifest_*.acf") }, QDir::Files | QDir::Readable);
+        while (it.hasNext())
+            tracked_files.append(it.next());
+    }
+
+    tracked_files.removeDuplicates();
+    tracked_files.sort();
+    for (const QString& path : qAsConst(tracked_files))
+        add_file_fingerprint(out, path);
+}
+
+void add_native_gog_fingerprints(QJsonArray& out, const providers::Provider* const gog_provider)
+{
+    QStringList gog_roots {
+        paths::homePath() + QStringLiteral("/GOG Games"),
+    };
+    if (gog_provider) {
+        const auto it = gog_provider->options().find(QLatin1String("directories"));
+        if (it != gog_provider->options().cend()) {
+            for (const QString& dir : it->second) {
+                if (!dir.isEmpty())
+                    gog_roots.append(dir);
+            }
+        }
+    }
+
+    QSet<QString> seen_roots;
+    QStringList tracked_files;
+    for (const QString& raw_root : qAsConst(gog_roots)) {
+        const QFileInfo root_fi(raw_root);
+        if (!root_fi.exists() || !root_fi.isDir())
+            continue;
+        const QString canonical = root_fi.canonicalFilePath();
+        const QString key = canonical.isEmpty() ? QDir::cleanPath(raw_root) : canonical;
+        if (seen_roots.contains(key))
+            continue;
+        seen_roots.insert(key);
+
+        QDirIterator dir_it(key, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::FollowSymlinks);
+        while (dir_it.hasNext()) {
+            const QString gamedir = dir_it.next();
+            const QString start_sh = gamedir + QStringLiteral("/start.sh");
+            if (QFileInfo::exists(start_sh)) {
+                tracked_files.append(start_sh);
+                const QString gameinfo = gamedir + QStringLiteral("/gameinfo");
+                if (QFileInfo::exists(gameinfo))
+                    tracked_files.append(gameinfo);
+            }
+        }
+    }
+
+    tracked_files.removeDuplicates();
+    tracked_files.sort();
+    for (const QString& path : qAsConst(tracked_files))
+        add_file_fingerprint(out, path);
+}
 #endif
 
 bool cached_launch_commands_valid(const QJsonArray& games)
@@ -282,7 +419,7 @@ bool cached_launch_commands_valid(const QJsonArray& games)
         if (cmd.contains(QLatin1Char('{')) || !QFileInfo(cmd).isAbsolute())
             continue;
         const QFileInfo fi(cmd);
-        if (!fi.exists() || !fi.isExecutable()) {
+        if (!fi.exists() || !fi.isFile() || !fi.isExecutable()) {
             Log::info(LOGMSG("Ignoring game index cache: cached launch executable missing (`%1`)").arg(cmd));
             return false;
         }
@@ -396,10 +533,35 @@ QString GameDataCache::buildFingerprint(
     root[QStringLiteral("metadata_files")] = metadata_files;
 
 #ifdef Q_OS_LINUX
+    const providers::Provider* gog_provider = nullptr;
+    bool has_steam_provider = false;
+    for (const providers::Provider* provider : providers) {
+        if (!provider)
+            continue;
+        if (provider->codename() == QLatin1String("gog"))
+            gog_provider = provider;
+        else if (provider->codename() == QLatin1String("steam"))
+            has_steam_provider = true;
+    }
+
     QJsonArray heroic_files;
     add_heroic_fingerprints(heroic_files);
     if (!heroic_files.isEmpty())
         root[QStringLiteral("heroic_files")] = heroic_files;
+
+    if (has_steam_provider) {
+        QJsonArray steam_files;
+        add_steam_fingerprints(steam_files);
+        if (!steam_files.isEmpty())
+            root[QStringLiteral("steam_files")] = steam_files;
+    }
+
+    if (gog_provider) {
+        QJsonArray gog_files;
+        add_native_gog_fingerprints(gog_files, gog_provider);
+        if (!gog_files.isEmpty())
+            root[QStringLiteral("gog_files")] = gog_files;
+    }
 #endif
 
     const QJsonDocument doc(root);
