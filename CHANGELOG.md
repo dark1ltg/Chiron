@@ -2,6 +2,43 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.8] — 2026-12-02
+
+### Added
+
+- Publish complete bundled source archives (`Chiron-<version>-source.tar.gz`, including initialized git submodules) alongside the Linux x86_64 AppImage in GitHub Releases
+
+### Fixed
+
+- **Shutdown & background worker lifecycle (`Favorites`, `PlaytimeStats`, `ProviderManager`, `Log`)**:
+  - Track background `QFuture<void>` tasks in `Favorites` and `PlaytimeStats` and call `waitForFinished()` in destructors and before spawning new tasks, eliminating use-after-free on exit
+  - Move the `PlaytimeStats` worker exit check inside `m_queue_guard` to prevent queued playtime updates from being silently dropped on race
+  - Deliver `scanFinished` onto the main thread via `QMetaObject::invokeMethod` (`Qt::QueuedConnection`), move game/collection finalization cleanly across threads without cross-thread `setParent`, wait for any in-flight scan worker in `~ProviderManager`, clamp progress floats, and eliminate `ProviderManager` progress data races
+  - Serialize `Log` sink access with a mutex so worker threads cannot race with main-thread logging
+- **SDL2 & Qt gamepad crashes and navigation (`GamepadManagerSDL2`, `GamepadManager`, `GamepadButtonNavigation`, `GamepadAxisNavigation`)**:
+  - Fix out-of-bounds line read and inverted comma check in `load_user_gamepaddb()`, inverted null check (`if (!mapping)`) in `add_controller_by_idx()`, and unchecked `m_iid_to_idx.at()` crashes across six SDL2 event handlers
+  - Deduplicate gamepad registrations on restart/relaunch, reset axis state on disconnect/stop, stop button auto-repeat when the gamepad manager stops during a launch, and restart the single-shot repeat timer *before* emitting the key event so launch-triggered stops cannot be undone
+- **Memory leaks & UI focus (`ApiObject`, `SearchContext`, `FrontendLayer`, `main.qml`)**:
+  - Free previous `model::Game` and `model::Collection` objects in `ApiObject::clearGameData()` on reload and guard `m_launch_game_file` with `QPointer`
+  - Delete entryless `model::Game` objects dropped by `SearchContext::finalize_cleanup_games()`
+  - Clean up `SearchContext` `QNetworkReply` objects on finish and fix `FrontendLayer` `QQmlNetworkAccessManagerFactory` leak on reload
+  - Add missing `onAccept()` handler on `MultifileSelector` in `src/frontend/main.qml` so the file picker closes properly after launching a multi-file game
+- **BlurHash decoding (`BlurhashProvider`)**:
+  - Write rows via `QImage::scanLine(img_y)` instead of assuming tightly packed strides (fixes corruption on non-4-byte-aligned widths)
+  - Clamp `linear_to_srgb()` to `[0, 255]` to eliminate white-to-black `uint8_t` wraparound (`256 -> 0`) and fix the 10x-wrong sRGB threshold (`0.4045f` -> `0.04045f`)
+- **Playtime, favorites, settings & cache persistence (`PlaytimeStats`, `Favorites`, `Settings`, `SettingsFile`, `Memory`, `GameDataCache`, `SettingsMain.qml`)**:
+  - Make `PlaytimeStats` schema checks, negative-duration guards, `last_played` updates, and thread handoffs safe
+  - Preserve URI games (`steam:`, `lutris:`) when writing `favorites.txt` and skip blank lines when reading
+  - Sort before `std::unique` in `Settings::removeGameDirs()`, write `settings.txt` atomically with `QSaveFile`, bounds-check `Providers::setData()`, persist theme `Memory` even when the last key is unset, and serialize `GameDataCache` slugs properly
+  - Fix `SettingsMain.qml` settings UI edge cases
+- **Metadata, providers, launcher & packaging (`Es2Metadata`, `Es2Systems`, `LogiqxProvider`, `PegasusFilter`, `PegasusMetadata`, `PegasusAssets`, `Assets`, `MediaProvider`, `GogMetadata`, `SteamMetadata`, `PlayniteProvider`, `PlayniteLaunchHelper`, `PlayniteMetadataParser`, `ProviderUtils`, `ProcessLauncher`, `AppSettings`, `Game`, `.travis/script__create_deb.sh`)**:
+  - Guard `Es2Metadata::apply_metadata()` and `Assets::add_file()` against empty asset paths and empty playstats
+  - Make `MediaProvider` extension filtering case-insensitive (supports `.PNG`, `.JPG`, `.MP4`, and `.jpeg`)
+  - Fix `ProcessLauncher::replace_env_vars()` replacement offset bug
+  - Fix `GogMetadata`, `SteamMetadata`, `Es2Systems`, `LogiqxProvider`, `PegasusFilter`, `PegasusMetadata`, `PegasusAssets`, `ProviderUtils`, and `PlayniteMetadataParser` parsing and lookup edge cases
+  - Fix `PlayniteProvider` progress reporting interval, unchecked `.at()` lookup, and `{ImagePath}` quoting in `PlayniteLaunchHelper`
+  - Fix `.travis/script__create_deb.sh` version regex for `vX.Y.Z` tags
+
 ## [0.2.7] — 2026-12-02
 
 ### Fixed

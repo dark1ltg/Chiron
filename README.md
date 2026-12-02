@@ -4,7 +4,7 @@
 
 [Download](https://github.com/dark1ltg/Chiron/releases/latest) · [Changelog](CHANGELOG.md)
 
-A focused GPLv3 fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend). Themes stay compatible; Chiron ships **Linux x86_64 AppImage only**, with GOG discovery fixed for Heroic-style installs.
+A focused GPLv3 fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend). Themes stay compatible; Chiron ships a **Linux x86_64 AppImage** alongside full source archives, with GOG discovery and launch tuned for Heroic / Dark1HGL installs.
 
 ## Screenshots
 
@@ -16,10 +16,11 @@ A focused GPLv3 fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-fr
 
 ## Highlights
 
-- Couch-friendly library UI (Pegasus-compatible themes)
-- Emulators and multi-source libraries
+- Couch-friendly library UI with [Pegasus-compatible themes](https://pegasus-frontend.org/themes/) and SDL2 gamepad navigation
+- Multi-source libraries: Emulators (Pegasus metadata/media, EmulationStation, Logiqx), Steam, Lutris, and GOG
 - GOG via Heroic / Dark1HGL (any install path, including Proton) plus native `~/GOG Games`
-- Config under `~/.config/chiron`
+- Cached game index, SQLite playtime tracking, and atomic favorites persistence
+- Config under `~/.config/chiron` and cache under `~/.cache/chiron`
 
 ## Install
 
@@ -28,11 +29,11 @@ chmod +x Chiron-*-x86_64.AppImage
 ./Chiron-*-x86_64.AppImage
 ```
 
-Grab the AppImage from [Releases](https://github.com/dark1ltg/Chiron/releases/latest).
+Grab the latest AppImage or bundled source tarball (`Chiron-*-source.tar.gz`, with submodules included) from [Releases](https://github.com/dark1ltg/Chiron/releases/latest).
 
 ## GOG
 
-Reads `~/GOG Games` and Heroic/Dark1HGL `gog_store/installed.json`, then launches with `heroic://launch/gog/<appName>`. Chiron prefers a **Dark1HGL AppImage** (for example `Heroic-*-gog.*.AppImage` in `~/Applications`, `~/AppImages`, `~/Downloads`, …) over a system-packaged Heroic, so library and launch stay on the same helper. Set a path explicitly if needed:
+Reads `~/GOG Games` and Heroic/Dark1HGL `gog_store/installed.json`, then launches headlessly with `heroic://launch/gog/<appName>?gui=false` while pinning Electron's `--user-data-dir` to the matching config folder and stripping Chiron AppImage environment overrides. Chiron automatically prefers the newest **Dark1HGL AppImage** (for example `Heroic-*-gog.*.AppImage` or `dark1hgl*.AppImage` in `~/Applications`, `~/AppImages`, `~/Downloads`, `~/Games`, or `.desktop` entries) over a system-packaged Heroic, and automatically invalidates its game cache when Chiron, `settings.txt`, or Heroic/Dark1HGL configs change. Set a path explicitly in `~/.config/chiron/settings.txt` if needed:
 
 ```
 providers.gog.directories: /path/to/extra/gog/root
@@ -63,12 +64,23 @@ ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTh
 
 ## Build
 
-```sh
-VERSION=0.2.5 ./scripts/build-appimage.sh   # → dist/Chiron-*-x86_64.AppImage
+Build the Linux x86_64 AppImage (uses the static Qt 5.15 / SDL2 toolchain):
 
+```sh
+VERSION=0.2.8 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.8-x86_64.AppImage
 ```
 
-From source: `git submodule update --init && cmake -B build && cmake --build build` (Qt 5.15+, SDL2). CI builds on tag push / `workflow_dispatch` via [`.github/workflows/release-appimage.yml`](.github/workflows/release-appimage.yml).
+Build and test from source (Qt 5.15+, SDL2, CMake, Ninja/Make):
+
+```sh
+git submodule update --init --recursive
+cmake -B build && cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+If building from a release `Chiron-*-source.tar.gz` archive, all submodules are already bundled—skip `git submodule update`.
+
+CI builds both `Chiron-<version>-x86_64.AppImage` and `Chiron-<version>-source.tar.gz` and publishes them to GitHub Releases on `.github/release-request` updates, tag push (`v*`), or `workflow_dispatch` via [`.github/workflows/release-appimage.yml`](.github/workflows/release-appimage.yml).
 
 ## License
 

@@ -7,10 +7,40 @@
   <summary>Linux game library frontend — AppImage for emulators and GOG (Heroic/Proton)</summary>
   <description>
     <p>Chiron is a Linux game library frontend. One AppImage to browse your collection and launch emulators, native games, and GOG titles—including Windows/Proton installs managed by Heroic or Dark1HGL.</p>
-    <p>Shipped only as a Linux x86_64 AppImage. Linux GOG discovery supports Heroic / Dark1HGL installs (including Proton) and native ~/GOG Games start.sh layouts. Themes remain compatible with the Pegasus Frontend format.</p>
+    <p>Shipped as a Linux x86_64 AppImage alongside bundled source archives. Linux GOG discovery supports Heroic / Dark1HGL installs (including Proton) and native ~/GOG Games start.sh layouts. Themes remain compatible with the Pegasus Frontend format.</p>
   </description>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.8" date="2026-12-02">
+      <description>
+        <p>Major stability release: fixed background writer and scan threading hazards, SDL2 gamepad crashes and auto-repeat bugs, BlurHash decoding corruption, library reload memory leaks, URI favorites preservation, multi-file dialog closing, and provider/metadata edge cases. Also ships bundled source archives alongside the AppImage.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.8</url>
+    </release>
+    <release version="0.2.7" date="2026-12-02">
+      <description>
+        <p>Fixed cached startup URI restoration for Steam/Lutris games, per-handle SQLite connections across threads, atomic favorites saving, and overlapping library reload protection.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.7</url>
+    </release>
+    <release version="0.2.6" date="2026-12-02">
+      <description>
+        <p>Fixed child process crash handling, playtime DB thread safety, Dark1HGL AppImage version ranking, cache invalidation fingerprinting, GOG path/metadata edge cases, and hook script AppImage environment stripping.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.6</url>
+    </release>
+    <release version="0.2.5" date="2026-12-02">
+      <description>
+        <p>Fixed GOG games reporting "Currently not installed" with Dark1HGL via cache invalidation, --user-data-dir pinning, strict launcher separation, and broader Dark1HGL AppImage discovery.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.5</url>
+    </release>
+    <release version="0.2.4" date="2026-11-23">
+      <description>
+        <p>Fixed GOG/Dark1HGL launching with --appimage-extract-and-run, headless heroic:// URLs, $HOME working directory, and AppImage environment stripping.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.4</url>
+    </release>
     <release version="0.2.3" date="2026-11-23">
       <description>
         <p>Prefer Dark1HGL AppImages over system Heroic so GOG library and launch stay in sync.</p>

@@ -1,19 +1,29 @@
-## Chiron 0.2.7
+## Chiron 0.2.8
 
-Bug-hunt release fixing favorites and playtime after a cached startup, a SQLite threading hazard, fragile favorites saving, and overlapping game list reloads.
+Major stability and bug-fix release resolving threading and shutdown crashes, SDL2 gamepad issues, BlurHash image corruption, reload memory leaks, favorites/playtime persistence bugs, and provider/metadata edge cases. This release also publishes a complete bundled source archive (with submodules included) alongside the Linux x86_64 AppImage.
 
 ### What’s fixed
 
-- **Favorites and playtime survive a cached startup**: When "scan on launch" is off and Chiron restores the game list from its cache, Steam and Lutris games were rebuilt as plain file paths instead of `steam:`/`lutris:` URIs. Their favorites didn't show up and new playtime was recorded under the wrong key. They are now restored by URI.
-- **No more shared SQLite connection across threads**: Every database handle now gets its own Qt SQL connection, so the playtime writer (after a game exits) and a game list scan (Lutris, playtime) can't trample each other's connection. Failed opens no longer leak a registered connection.
-- **Safer favorites saving**: `favorites.txt` is written atomically, so a crash or full disk mid-write no longer wipes your list. One failed write also no longer blocks every later save.
-- **Reloading during a scan is ignored**: Pressing "Reload game list" while a scan is still running no longer starts a second, overlapping scan that could corrupt the game list.
+- **Shutdown, scanning & thread safety**: Fixed use-after-free hazards when exiting during background favorites or playtime writes, prevented dropped queued playtime entries, moved scan finalization cleanly onto the main thread without cross-thread `setParent`, waited for active scans before shutdown, and serialized log sink writes across threads.
+- **Gamepad & navigation stability**: Fixed SDL2 `gamecontrollerdb.txt` parsing out-of-bounds/comma bugs, inverted null check when adding controllers, and unchecked map lookups on hotplug/disconnect; deduplicated gamepads on relaunch, reset axis navigation on disconnect, and fixed button auto-repeat sticking across game launches.
+- **Memory leaks & UI polish**: Freed previous game and collection objects on library reload, deleted dropped entryless games and finished network replies, fixed `FrontendLayer` network factory leaks, and made the multi-file selector dialog close cleanly when launching a game.
+- **BlurHash rendering**: Fixed scanline stride corruption on non-4-aligned widths, white-to-black pixel wraparound (`256 -> 0`), and the sRGB linearization threshold.
+- **Favorites, playtime, settings & cache**: Kept Steam/Lutris URI games when saving `favorites.txt`, wrote `settings.txt` atomically with `QSaveFile`, fixed `removeGameDirs()` deduplication, persisted theme settings when clearing the last key, fixed playtime negative-duration/`last_played` handling, and serialized collection slugs in the game cache.
+- **Providers, launcher & metadata**: Fixed `ProcessLauncher` environment variable substitution offsets, case-insensitive media extensions (`.PNG`, `.JPG`, `.jpeg`, `.MP4`), empty asset/playstats guards in EmulationStation metadata, GOG/Steam/Logiqx/Pegasus filter & metadata edge cases, Playnite progress and launch-helper safety, and `vX.Y.Z` tag parsing in the `.deb` script.
 
-### Download
+### Downloads
 
-`Chiron-0.2.7-x86_64.AppImage`
+- **Linux x86_64 AppImage**: `Chiron-0.2.8-x86_64.AppImage`
 
 ```sh
-chmod +x Chiron-0.2.7-x86_64.AppImage
-./Chiron-0.2.7-x86_64.AppImage
+chmod +x Chiron-0.2.8-x86_64.AppImage
+./Chiron-0.2.8-x86_64.AppImage
+```
+
+- **Full source archive (with submodules)**: `Chiron-0.2.8-source.tar.gz`
+
+```sh
+tar xzf Chiron-0.2.8-source.tar.gz
+cd Chiron-0.2.8
+cmake -B build && cmake --build build
 ```
