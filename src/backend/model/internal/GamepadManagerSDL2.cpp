@@ -360,10 +360,11 @@ void GamepadManagerSDL2::stop()
 {
     // Make sure the polling stops before the devices disappear
     m_poll_timer.stop();
-    for (const auto& entry : m_idx_to_device)
+    cancel_recording();
+    for (const auto& entry : m_iid_to_device)
         emit disconnected(entry.first);
-    m_iid_to_idx.clear();
-    m_idx_to_device.clear();
+    m_trigger_pressed.clear();
+    m_iid_to_device.clear();
 
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
     SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
@@ -501,8 +502,6 @@ void GamepadManagerSDL2::poll()
 
 void GamepadManagerSDL2::add_controller_by_idx(int device_idx)
 {
-    Q_ASSERT(m_idx_to_device.count(device_idx) == 0);
-
     if (!SDL_IsGameController(device_idx))
         try_register_default_mapping(device_idx);
 
@@ -513,60 +512,68 @@ void GamepadManagerSDL2::add_controller_by_idx(int device_idx)
         return;
     }
 
+    SDL_Joystick* const joystick = SDL_GameControllerGetJoystick(pad);
+    const SDL_JoystickID iid = joystick ? SDL_JoystickInstanceID(joystick) : -1;
+    if (iid < 0 || m_iid_to_device.count(iid) != 0) {
+        SDL_GameControllerClose(pad);
+        return;
+    }
+
     const auto mapping = freeable_str(SDL_GameControllerMapping(pad));
     if (mapping)
-        Log::info(LOGMSG("SDL2: layout for gamepad %1 set to `%2`").arg(pretty_idx(device_idx), mapping.get()));
+        Log::info(LOGMSG("SDL2: layout for gamepad %1 set to `%2`").arg(pretty_idx(iid), mapping.get()));
 
-    QString name = QLatin1String(SDL_GameControllerName(pad)).trimmed();
+    const char* const raw_name = SDL_GameControllerName(pad);
+    QString name = raw_name ? QLatin1String(raw_name).trimmed() : QString();
 
-    SDL_Joystick* const joystick = SDL_GameControllerGetJoystick(pad);
-    const SDL_JoystickID iid = SDL_JoystickInstanceID(joystick);
+    m_iid_to_device.emplace(iid, device_ptr(pad, SDL_GameControllerClose));
 
-    m_idx_to_device.emplace(device_idx, device_ptr(pad, SDL_GameControllerClose));
-    m_iid_to_idx.emplace(iid, device_idx);
-
-    emit connected(device_idx, name);
+    emit connected(iid, name);
 }
 
 void GamepadManagerSDL2::remove_pad_by_iid(SDL_JoystickID instance_id)
 {
-    const auto it = m_iid_to_idx.find(instance_id);
-    if (it == m_iid_to_idx.cend())
+    const auto it = m_iid_to_device.find(instance_id);
+    if (it == m_iid_to_device.cend())
         return;
 
-    const int device_idx = it->second;
-    m_idx_to_device.erase(device_idx);
-    m_iid_to_idx.erase(it);
+    m_trigger_pressed.erase(instance_id);
+    m_iid_to_device.erase(it);
 
-    if (m_recording.device == device_idx)
+    if (m_recording.device == instance_id)
         cancel_recording();
 
-    emit disconnected(device_idx);
+    emit disconnected(instance_id);
 }
 
 void GamepadManagerSDL2::fwd_button_event(SDL_JoystickID instance_id, Uint8 button, bool pressed)
 {
-    const auto it = m_iid_to_idx.find(instance_id);
-    if (it == m_iid_to_idx.cend())
+    if (m_iid_to_device.count(instance_id) == 0)
         return;
-    emit buttonChanged(it->second, translate_button(button), pressed);
+    emit buttonChanged(instance_id, translate_button(button), pressed);
 }
 
 void GamepadManagerSDL2::fwd_axis_event(SDL_JoystickID instance_id, Uint8 axis, Sint16 value)
 {
-    const auto it = m_iid_to_idx.find(instance_id);
-    if (it == m_iid_to_idx.cend())
+    if (m_iid_to_device.count(instance_id) == 0)
         return;
-    const int device_idx = it->second;
 
     const GamepadButton button = detect_trigger_axis(axis);
     if (button != GamepadButton::INVALID) {
-        emit buttonChanged(device_idx, button, value != 0);
+        constexpr Sint16 TRIGGER_THRESHOLD = std::numeric_limits<Sint16>::max() / 4;
+        const bool pressed = value >= TRIGGER_THRESHOLD;
+        auto& dev_triggers = m_trigger_pressed[instance_id];
+        const auto trig_it = dev_triggers.find(button);
+        const bool prev_pressed = (trig_it != dev_triggers.cend()) && trig_it->second;
+        if (pressed != prev_pressed) {
+            dev_triggers[button] = pressed;
+            emit buttonChanged(instance_id, button, pressed);
+        }
         return;
     }
 
     const double dblval = value / static_cast<double>(std::numeric_limits<Sint16>::max());
-    emit axisChanged(device_idx, translate_axis(axis), dblval);
+    emit axisChanged(instance_id, translate_axis(axis), dblval);
 }
 
 void GamepadManagerSDL2::record_joy_button_maybe(SDL_JoystickID instance_id, Uint8 button)
@@ -574,8 +581,7 @@ void GamepadManagerSDL2::record_joy_button_maybe(SDL_JoystickID instance_id, Uin
     if (!m_recording.is_active())
         return;
 
-    const auto it = m_iid_to_idx.find(instance_id);
-    if (it == m_iid_to_idx.cend() || m_recording.device != it->second)
+    if (m_recording.device != instance_id || m_iid_to_device.count(instance_id) == 0)
         return;
 
     m_recording.value = generate_button_str(button);
@@ -587,8 +593,7 @@ void GamepadManagerSDL2::record_joy_axis_maybe(SDL_JoystickID instance_id, Uint8
     if (!m_recording.is_active())
         return;
 
-    const auto it = m_iid_to_idx.find(instance_id);
-    if (it == m_iid_to_idx.cend() || m_recording.device != it->second)
+    if (m_recording.device != instance_id || m_iid_to_device.count(instance_id) == 0)
         return;
 
     constexpr Sint16 deadzone = std::numeric_limits<Sint16>::max() / 2;
@@ -607,8 +612,7 @@ void GamepadManagerSDL2::record_joy_hat_maybe(SDL_JoystickID instance_id, Uint8 
     if (!m_recording.is_active())
         return;
 
-    const auto it = m_iid_to_idx.find(instance_id);
-    if (it == m_iid_to_idx.cend() || m_recording.device != it->second)
+    if (m_recording.device != instance_id || m_iid_to_device.count(instance_id) == 0)
         return;
 
     if (hat_value == SDL_HAT_CENTERED)
@@ -634,18 +638,22 @@ std::string GamepadManagerSDL2::generate_mapping_for_field(const char* const fie
     return std::string(field) + ':' + value;
 }
 
-std::string GamepadManagerSDL2::generate_mapping(int device_idx)
+std::string GamepadManagerSDL2::generate_mapping(int device_id)
 {
-    Q_ASSERT(m_idx_to_device.count(device_idx) == 1);
-    const device_ptr& pad_ptr = m_idx_to_device.at(device_idx);
+    const auto dev_it = m_iid_to_device.find(device_id);
+    if (dev_it == m_iid_to_device.cend())
+        return {};
+    const device_ptr& pad_ptr = dev_it->second;
 
-    std::array<char, GUID_LEN> guid_raw_str;
-    const SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(device_idx);
+    std::array<char, GUID_LEN> guid_raw_str {};
+    SDL_Joystick* const joystick = SDL_GameControllerGetJoystick(pad_ptr.get());
+    const SDL_JoystickGUID guid = SDL_JoystickGetGUID(joystick);
     SDL_JoystickGetGUIDString(guid, guid_raw_str.data(), guid_raw_str.size());
 
+    const char* const raw_name = SDL_GameControllerName(pad_ptr.get());
     std::vector<std::string> list;
         list.emplace_back(utils::trimmed(guid_raw_str.data()));
-        list.emplace_back(SDL_GameControllerName(pad_ptr.get()));
+        list.emplace_back(raw_name ? raw_name : "generic");
 
     const char* const recording_field = m_recording.is_active()
         ? (m_recording.target_button != GamepadButton::INVALID)
@@ -700,10 +708,13 @@ void GamepadManagerSDL2::update_mapping_store(std::string new_mapping)
 void GamepadManagerSDL2::finish_recording()
 {
     Q_ASSERT(m_recording.is_active());
-    std::string new_mapping = generate_mapping(m_recording.device).c_str();
+    const int device = m_recording.device;
+    std::string new_mapping = generate_mapping(device);
 
-    if (SDL_GameControllerAddMapping(new_mapping.data()) < 0) {
+    if (new_mapping.empty() || SDL_GameControllerAddMapping(new_mapping.data()) < 0) {
         print_sdl_error();
+        m_recording.reset();
+        emit configurationCanceled(device);
         return;
     }
 
@@ -711,17 +722,17 @@ void GamepadManagerSDL2::finish_recording()
     write_mappings(m_custom_mappings);
 
     if (m_recording.target_button != GamepadButton::INVALID)
-        emit buttonConfigured(m_recording.device, m_recording.target_button);
+        emit buttonConfigured(device, m_recording.target_button);
     else
-        emit axisConfigured(m_recording.device, m_recording.target_axis);
+        emit axisConfigured(device, m_recording.target_axis);
 
     m_recording.reset();
 }
 
-QString GamepadManagerSDL2::mapping_for_button(int devide_idx, GamepadButton button) const
+QString GamepadManagerSDL2::mapping_for_button(int device_id, GamepadButton button) const
 {
-    const auto device_entry = m_idx_to_device.find(devide_idx);
-    if (device_entry == m_idx_to_device.cend())
+    const auto device_entry = m_iid_to_device.find(device_id);
+    if (device_entry == m_iid_to_device.cend())
         return {};
 
     const device_ptr& pad_ptr = device_entry->second;
@@ -730,10 +741,10 @@ QString GamepadManagerSDL2::mapping_for_button(int devide_idx, GamepadButton but
     return QString::fromStdString(bind_str);
 }
 
-QString GamepadManagerSDL2::mapping_for_axis(int devide_idx, GamepadAxis axis) const
+QString GamepadManagerSDL2::mapping_for_axis(int device_id, GamepadAxis axis) const
 {
-    const auto device_entry = m_idx_to_device.find(devide_idx);
-    if (device_entry == m_idx_to_device.cend())
+    const auto device_entry = m_iid_to_device.find(device_id);
+    if (device_entry == m_iid_to_device.cend())
         return {};
 
     const device_ptr& pad_ptr = device_entry->second;

@@ -96,7 +96,7 @@ QHash<int, QByteArray> GamepadListModel::roleNames() const
 
 QVariant GamepadListModel::data(const QModelIndex& index, int role) const
 {
-    if (!index.isValid())
+    if (!index.isValid() || index.row() < 0 || index.row() >= rowCount())
         return {};
 
     model::Gamepad* const gamepad_ptr = m_entries.at(index.row());
@@ -162,5 +162,6 @@ void GamepadListModel::remove(model::Gamepad* item)
     endRemoveRows();
 
     emit countChanged();
+    item->deleteLater();
 }
 } // namespace model

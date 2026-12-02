@@ -80,7 +80,7 @@ GamepadManager::GamepadManager(QObject* parent)
             &padaxisnav, &GamepadAxisNavigation::onAxisEvent);
 
     connect(&padaxisnav, &GamepadAxisNavigation::buttonChanged,
-            &padbuttonnav, &GamepadButtonNavigation::onButtonChanged);
+            &padbuttonnav, &GamepadButtonNavigation::onAxisButtonChanged);
 #endif // Q_OS_ANDROID
 }
 
@@ -146,6 +146,7 @@ void GamepadManager::bkOnDisconnected(int device_id)
 
 #ifndef Q_OS_ANDROID
     padaxisnav.onDeviceDisconnected(device_id);
+    padbuttonnav.onDeviceDisconnected(device_id);
 #endif
 
     model::Gamepad* const gamepad = m_devices->findById(device_id);

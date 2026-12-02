@@ -32,6 +32,7 @@ public:
     explicit GamepadManagerQt(QObject* parent);
 
     void start(const backend::CliArgs&) final;
+    void stop() final;
 
 private slots:
     void fwd_connection(int);
@@ -42,6 +43,7 @@ private slots:
     void fwd_axis_cfg(int, QGamepadManager::GamepadAxis);
 
 private:
+    bool m_active = false;
 #ifdef Q_OS_ANDROID
     QGamepadKeyNavigation padkeynav;
 #endif

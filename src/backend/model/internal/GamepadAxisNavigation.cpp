@@ -82,7 +82,19 @@ void GamepadAxisNavigation::reset()
 
 void GamepadAxisNavigation::onDeviceDisconnected(int deviceId)
 {
-    devices.erase(deviceId);
+    const auto it = devices.find(deviceId);
+    if (it == devices.cend())
+        return;
+
+    const DeviceAxes active_axes = std::move(it->second);
+    devices.erase(it);
+
+    for (const auto& entry : active_axes) {
+        if (axis_zone(entry.second) != AxisZone::DEAD) {
+            const GamepadButton active_btn = axis_valchange_to_button(entry.first, entry.second);
+            emit buttonChanged(deviceId, active_btn, false);
+        }
+    }
 }
 
 void GamepadAxisNavigation::onAxisEvent(int deviceId, GamepadAxis axis, double axisValue)

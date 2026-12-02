@@ -50,8 +50,8 @@ private:
 
     using device_deleter = void(*)(SDL_GameController*);
     using device_ptr = std::unique_ptr<SDL_GameController, device_deleter>;
-    HashMap<int, const device_ptr> m_idx_to_device;
-    HashMap<SDL_JoystickID, const int> m_iid_to_idx;
+    HashMap<SDL_JoystickID, const device_ptr> m_iid_to_device;
+    HashMap<SDL_JoystickID, HashMap<GamepadButton, bool, EnumHash>> m_trigger_pressed;
 
     void add_controller_by_idx(int);
     void remove_pad_by_iid(SDL_JoystickID);

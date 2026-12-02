@@ -112,8 +112,14 @@ GamepadManagerQt::GamepadManagerQt(QObject* parent)
 
 void GamepadManagerQt::start(const backend::CliArgs&)
 {
+    m_active = true;
     for (const int device_id : QGamepadManager::instance()->connectedGamepads())
         fwd_connection(device_id);
+}
+
+void GamepadManagerQt::stop()
+{
+    m_active = false;
 }
 
 void GamepadManagerQt::fwd_connection(int device_id)
@@ -123,26 +129,36 @@ void GamepadManagerQt::fwd_connection(int device_id)
 
 void GamepadManagerQt::fwd_button_press(int device_id, QGamepadManager::GamepadButton button)
 {
+    if (!m_active)
+        return;
     emit buttonChanged(device_id, translate_button(button), true);
 }
 
 void GamepadManagerQt::fwd_button_release(int device_id, QGamepadManager::GamepadButton button)
 {
+    if (!m_active)
+        return;
     emit buttonChanged(device_id, translate_button(button), false);
 }
 
 void GamepadManagerQt::fwd_axis_event(int device_id, QGamepadManager::GamepadAxis axis, double value)
 {
+    if (!m_active)
+        return;
     emit axisChanged(device_id, translate_axis(axis), value);
 }
 
 void GamepadManagerQt::fwd_button_cfg(int device_id, QGamepadManager::GamepadButton button)
 {
+    if (!m_active)
+        return;
     emit buttonConfigured(device_id, translate_button(button));
 }
 
 void GamepadManagerQt::fwd_axis_cfg(int device_id, QGamepadManager::GamepadAxis axis)
 {
+    if (!m_active)
+        return;
     emit axisConfigured(device_id, translate_axis(axis));
 }
 

@@ -27,6 +27,11 @@ namespace {
 static constexpr int KEYDELAY_FIRST = 500;
 static constexpr int KEYDELAY_REPEAT = 50;
 
+uint64_t make_source_key(int deviceId, bool is_axis)
+{
+    return (static_cast<uint64_t>(static_cast<uint32_t>(deviceId)) << 1) | (is_axis ? 1u : 0u);
+}
+
 void emit_key(Qt::Key key, QEvent::Type event_type, bool autorep)
 {
     Q_ASSERT(key != Qt::Key_unknown);
@@ -88,24 +93,66 @@ GamepadButtonNavigation::GamepadButtonNavigation(QObject* parent)
     }
 }
 
-void GamepadButtonNavigation::onButtonChanged(int, GamepadButton button, bool pressed)
+void GamepadButtonNavigation::onButtonChanged(int deviceId, GamepadButton button, bool pressed)
+{
+    handleStateChange(deviceId, false, button, pressed);
+}
+
+void GamepadButtonNavigation::onAxisButtonChanged(int deviceId, GamepadButton button, bool pressed)
+{
+    handleStateChange(deviceId, true, button, pressed);
+}
+
+void GamepadButtonNavigation::handleStateChange(int deviceId, bool is_axis, GamepadButton button, bool pressed)
 {
     const auto it = m_timers.find(button);
     if (it == m_timers.cend())
         return;
 
-    // started before emitting, so a press that stops the navigation (e.g. launching a game) leaves no timer running
-    if (pressed)
-        it->second->start(KEYDELAY_FIRST);
-    else
-        it->second->stop();
+    const uint64_t source_key = make_source_key(deviceId, is_axis);
+    QSet<uint64_t>& sources = m_pressed_sources[button];
 
-    const auto event_type = pressed ? QEvent::KeyPress : QEvent::KeyRelease;
-    emit_key(m_keys.at(it->first), event_type, false);
+    if (pressed) {
+        const bool was_empty = sources.isEmpty();
+        sources.insert(source_key);
+        if (!was_empty)
+            return;
+
+        // started before emitting, so a press that stops the navigation (e.g. launching a game) leaves no timer running
+        it->second->start(KEYDELAY_FIRST);
+        emit_key(m_keys.at(it->first), QEvent::KeyPress, false);
+    }
+    else {
+        if (!sources.remove(source_key))
+            return;
+        if (!sources.isEmpty())
+            return;
+
+        it->second->stop();
+        emit_key(m_keys.at(it->first), QEvent::KeyRelease, false);
+    }
+}
+
+void GamepadButtonNavigation::onDeviceDisconnected(int deviceId)
+{
+    const uint64_t btn_source = make_source_key(deviceId, false);
+    const uint64_t axis_source = make_source_key(deviceId, true);
+
+    for (auto& pair : m_pressed_sources) {
+        const bool removed_btn = pair.second.remove(btn_source);
+        const bool removed_axis = pair.second.remove(axis_source);
+        if ((removed_btn || removed_axis) && pair.second.isEmpty()) {
+            const auto timer_it = m_timers.find(pair.first);
+            if (timer_it != m_timers.cend())
+                timer_it->second->stop();
+            emit_key(m_keys.at(pair.first), QEvent::KeyRelease, false);
+        }
+    }
 }
 
 void GamepadButtonNavigation::stopAll()
 {
+    m_pressed_sources.clear();
     for (const auto& pair : m_timers)
         pair.second->stop();
 }
