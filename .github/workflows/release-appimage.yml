@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without v prefix (e.g. 0.2.5)'
+        description: 'Release version without v prefix (e.g. 0.2.6)'
         required: true
-        default: '0.2.5'
+        default: '0.2.6'
 
 permissions:
   contents: write

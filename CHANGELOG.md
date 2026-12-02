@@ -2,6 +2,18 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.6] — 2026-12-02
+
+### Fixed
+
+- **Crash on child process crash (`ProcessLauncher`)**: Only treat `QProcess::FailedToStart` as a launch error calling `afterRun()`; let `onProcessFinished()` clean up and restore the frontend on `QProcess::Crashed` instead of nulling `m_process` prematurely and dereferencing null
+- **Playtime DB thread race & use-after-free (`PlaytimeStats`)**: Close the read `SqliteDb` handle before spawning background migrations, only start the worker thread when pending migrations actually exist, prevent concurrent write/migration threads, and clear active queues if DB open/init fails
+- **Dark1HGL AppImage version ranking (`GogGamelist`)**: Replace lossy `int` score (where `mtime % 1000` could override `gog.N` and patch version) with structured tuple ranking `(dark1hgl, appimage, major, minor, patch, gog_rev, mtime)` and support `dark1hgl-X.Y.Z` filenames
+- **Game index cache invalidation (`GameDataCache`)**: Fingerprint Dark1HGL/Heroic AppImages and `.desktop` entries and reject cached entries whose absolute launch executable no longer exists
+- **GOG path, symlink, `.desktop`, and collection edge cases (`GogGamelist`)**: Clean trailing slashes in `install_path`, deduplicate symlinked config directories by canonical path, unescape `\ ` in `.desktop` `Exec=` lines, and add reused game entries to the `GOG` collection
+- **GOG metadata URLs & IDs (`GogMetadata`)**: Only prepend `https:` to protocol-relative `//` URLs, use 64-bit `qint64` for GOG product ID matching, and skip network fetches for non-numeric GOG IDs
+- **Hook script environment (`ScriptRunner`)**: Strip Chiron AppImage env vars (`LD_LIBRARY_PATH`, `APPDIR`, `APPIMAGE`, `QT_PLUGIN_PATH`, etc.) before running Linux hook scripts
+
 ## [0.2.5] — 2026-12-02
 
 ### Fixed
