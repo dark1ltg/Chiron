@@ -27,6 +27,7 @@
 #include "utils/PathTools.h"
 
 #include <QTextDocument>
+#include <algorithm>
 
 namespace {
 QString default_installation()
@@ -175,8 +176,9 @@ std::vector<model::Game*> PlayniteProvider::create_games(const QString& playnite
 
     for (const PlayniteGame& game_info : components.games) {
         game_count++;
-        progress += progress_step;
         const bool should_update_progress = game_count % update_interval == 0;
+        if (should_update_progress)
+            progress = std::min(1.f, progress + progress_step);
         if (!validate_game(game_info, components)) {
             if (should_update_progress)
                 emit progressChanged(progress);

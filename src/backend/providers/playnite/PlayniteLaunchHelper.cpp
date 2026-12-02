@@ -72,14 +72,21 @@ PlayniteGameLaunchInfo PlayniteLaunchHelper::get_game_launch_info(
         launch_cmd = build_launch_cmd(m_steam_call, args);
     }
     else if (launch_type == PlayniteGameLaunchInfo::LaunchType::EMULATOR) {
-        const PlayniteEmulator& emulator = components.emulators.at(play_action.emulator_id);
-        const PlayniteEmulator::EmulatorProfile& emu_profile = emulator.profiles.at(play_action.emulator_profile_id);
-        QString args = emu_profile.arguments;
-        args.replace(QStringLiteral("\"{ImagePath}\""), QStringLiteral("{file.path}"));
-        const QString exec_path = emu_profile.executable;
-        path = game_info.game_image_path;
-        working_dir = emu_profile.working_dir;
-        launch_cmd = build_launch_cmd(utils::escape_command(exec_path), args);
+        const auto emu_it = components.emulators.find(play_action.emulator_id);
+        if (emu_it != components.emulators.cend()) {
+            const PlayniteEmulator& emulator = emu_it->second;
+            const auto profile_it = emulator.profiles.find(play_action.emulator_profile_id);
+            if (profile_it != emulator.profiles.cend()) {
+                const PlayniteEmulator::EmulatorProfile& emu_profile = profile_it->second;
+                QString args = emu_profile.arguments;
+                args.replace(QStringLiteral("\"{ImagePath}\""), QStringLiteral("{file.path}"));
+                args.replace(QStringLiteral("{ImagePath}"), QStringLiteral("{file.path}"));
+                const QString exec_path = emu_profile.executable;
+                path = game_info.game_image_path;
+                working_dir = emu_profile.working_dir;
+                launch_cmd = build_launch_cmd(utils::escape_command(exec_path), args);
+            }
+        }
     }
 
     PlayniteGameLaunchInfo launch_info;

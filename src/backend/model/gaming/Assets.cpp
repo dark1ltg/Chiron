@@ -48,6 +48,9 @@ const QString& Assets::getFirst(AssetType key) const {
 
 Assets& Assets::add_file(AssetType key, QString path)
 {
+    if (path.isEmpty())
+        return *this;
+
     QString uri = QUrl::fromLocalFile(std::move(path)).toString();
     return add_uri(key, std::move(uri));
 }

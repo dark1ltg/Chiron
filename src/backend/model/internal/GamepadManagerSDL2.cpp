@@ -393,13 +393,13 @@ void GamepadManagerSDL2::load_user_gamepaddb(const QString& dir)
     while (db_stream.readLineInto(&line)) {
         linenum++;
 
-        if (line.startsWith('#'))
+        if (line.trimmed().isEmpty() || line.startsWith('#'))
             continue;
 
         const std::string guid_str = line.left(GUID_STR_LEN).toStdString();
         const bool has_comma = line.length() > static_cast<int>(GUID_STR_LEN)
-            && line.at(GUID_STR_LEN + 1) == QLatin1Char(',');
-        if (guid_str.length() != GUID_STR_LEN || has_comma) {
+            && line.at(GUID_STR_LEN) == QLatin1Char(',');
+        if (guid_str.length() != GUID_STR_LEN || !has_comma) {
             Log::warning(LOGMSG("SDL: in `%1` line #%2, the line format is incorrect, skipped")
                 .arg(path, QString::number(linenum)));
             continue;
@@ -514,7 +514,7 @@ void GamepadManagerSDL2::add_controller_by_idx(int device_idx)
     }
 
     const auto mapping = freeable_str(SDL_GameControllerMapping(pad));
-    if (!mapping)
+    if (mapping)
         Log::info(LOGMSG("SDL2: layout for gamepad %1 set to `%2`").arg(pretty_idx(device_idx), mapping.get()));
 
     QString name = QLatin1String(SDL_GameControllerName(pad)).trimmed();
@@ -530,12 +530,13 @@ void GamepadManagerSDL2::add_controller_by_idx(int device_idx)
 
 void GamepadManagerSDL2::remove_pad_by_iid(SDL_JoystickID instance_id)
 {
-    Q_ASSERT(m_iid_to_idx.count(instance_id) == 1);
-    Q_ASSERT(m_idx_to_device.count(m_iid_to_idx.at(instance_id)) == 1);
+    const auto it = m_iid_to_idx.find(instance_id);
+    if (it == m_iid_to_idx.cend())
+        return;
 
-    const int device_idx = m_iid_to_idx.at(instance_id);
+    const int device_idx = it->second;
     m_idx_to_device.erase(device_idx);
-    m_iid_to_idx.erase(instance_id);
+    m_iid_to_idx.erase(it);
 
     if (m_recording.device == device_idx)
         cancel_recording();
@@ -545,13 +546,18 @@ void GamepadManagerSDL2::remove_pad_by_iid(SDL_JoystickID instance_id)
 
 void GamepadManagerSDL2::fwd_button_event(SDL_JoystickID instance_id, Uint8 button, bool pressed)
 {
-    const int device_idx = m_iid_to_idx.at(instance_id);
-    emit buttonChanged(device_idx, translate_button(button), pressed);
+    const auto it = m_iid_to_idx.find(instance_id);
+    if (it == m_iid_to_idx.cend())
+        return;
+    emit buttonChanged(it->second, translate_button(button), pressed);
 }
 
 void GamepadManagerSDL2::fwd_axis_event(SDL_JoystickID instance_id, Uint8 axis, Sint16 value)
 {
-    const int device_idx = m_iid_to_idx.at(instance_id);
+    const auto it = m_iid_to_idx.find(instance_id);
+    if (it == m_iid_to_idx.cend())
+        return;
+    const int device_idx = it->second;
 
     const GamepadButton button = detect_trigger_axis(axis);
     if (button != GamepadButton::INVALID) {
@@ -568,8 +574,8 @@ void GamepadManagerSDL2::record_joy_button_maybe(SDL_JoystickID instance_id, Uin
     if (!m_recording.is_active())
         return;
 
-    const int device_idx = m_iid_to_idx.at(instance_id);
-    if (m_recording.device != device_idx)
+    const auto it = m_iid_to_idx.find(instance_id);
+    if (it == m_iid_to_idx.cend() || m_recording.device != it->second)
         return;
 
     m_recording.value = generate_button_str(button);
@@ -581,8 +587,8 @@ void GamepadManagerSDL2::record_joy_axis_maybe(SDL_JoystickID instance_id, Uint8
     if (!m_recording.is_active())
         return;
 
-    const int device_idx = m_iid_to_idx.at(instance_id);
-    if (m_recording.device != device_idx)
+    const auto it = m_iid_to_idx.find(instance_id);
+    if (it == m_iid_to_idx.cend() || m_recording.device != it->second)
         return;
 
     constexpr Sint16 deadzone = std::numeric_limits<Sint16>::max() / 2;
@@ -601,8 +607,8 @@ void GamepadManagerSDL2::record_joy_hat_maybe(SDL_JoystickID instance_id, Uint8 
     if (!m_recording.is_active())
         return;
 
-    const int device_idx = m_iid_to_idx.at(instance_id);
-    if (m_recording.device != device_idx)
+    const auto it = m_iid_to_idx.find(instance_id);
+    if (it == m_iid_to_idx.cend() || m_recording.device != it->second)
         return;
 
     if (hat_value == SDL_HAT_CENTERED)

@@ -187,6 +187,11 @@ PlaytimeStats::PlaytimeStats(QString db_path, QObject* parent)
     , m_db_path(std::move(db_path))
 {}
 
+PlaytimeStats::~PlaytimeStats()
+{
+    m_future.waitForFinished();
+}
+
 Provider& PlaytimeStats::run(SearchContext& sctx)
 {
     if (!QFileInfo::exists(m_db_path))
@@ -324,13 +329,15 @@ void PlaytimeStats::start_processing()
 {
     Q_ASSERT(m_active_tasks.empty() && m_active_migrations.empty());
 
+    m_future.waitForFinished();
+
     m_active_tasks.swap(m_pending_tasks);
     m_active_migrations.swap(m_pending_migrations);
 
-    QtConcurrent::run([this]{
+    m_future = QtConcurrent::run([this]{
         emit startedWriting();
 
-        while (!m_active_tasks.empty() || !m_active_migrations.empty()) {
+        while (true) {
             bool db_ok = false;
             {
                 SqliteDb channel(m_db_path);
@@ -379,6 +386,8 @@ void PlaytimeStats::start_processing()
                 break;
             m_active_tasks.swap(m_pending_tasks);
             m_active_migrations.swap(m_pending_migrations);
+            if (m_active_tasks.empty() && m_active_migrations.empty())
+                break;
         }
 
         emit finishedWriting();

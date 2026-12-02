@@ -276,14 +276,19 @@ void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, Ha
     const QDateTime release_time(QDateTime::fromString(xml_props[MetaType::RELEASE], m_date_format));
     if (release_time.isValid())
         game.setReleaseDate(release_time.date());
-    gamefile.update_playstats(play_count, 0, last_played);
+    if (play_count > 0 || last_played.isValid())
+        gamefile.update_playstats(play_count, 0, last_played);
 
     // then assets
     // TODO: C++17
     for (const auto& pair : m_asset_type_map) {
-        const QFileInfo finfo = shell_to_finfo(xml_dir, xml_props[pair.first]);
+        const QString& raw_path = xml_props[pair.first];
+        if (raw_path.isEmpty())
+            continue;
+        const QFileInfo finfo = shell_to_finfo(xml_dir, raw_path);
         QString path = ::clean_abs_path(finfo);
-        game.assetsMut().add_file(pair.second, std::move(path));
+        if (!path.isEmpty())
+            game.assetsMut().add_file(pair.second, std::move(path));
     }
 }
 

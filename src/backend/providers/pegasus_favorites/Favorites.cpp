@@ -52,6 +52,11 @@ Favorites::Favorites(QString db_path, QObject* parent)
     , m_db_path(std::move(db_path))
 {}
 
+Favorites::~Favorites()
+{
+    m_future.waitForFinished();
+}
+
 Provider& Favorites::run(SearchContext& sctx)
 {
     if (!QFileInfo::exists(m_db_path))
@@ -70,12 +75,13 @@ Provider& Favorites::run(SearchContext& sctx)
 
     QString line;
     while (db_stream.readLineInto(&line)) {
-        if (line.startsWith('#'))
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith('#'))
             continue;
 
-        model::Game* game_ptr = sctx.game_by_uri(line);
+        model::Game* game_ptr = sctx.game_by_uri(trimmed);
         if (!game_ptr) {
-            const QString path = ::clean_abs_path(QFileInfo(base_dir, line));
+            const QString path = ::clean_abs_path(QFileInfo(base_dir, trimmed));
             game_ptr = sctx.game_by_filepath(path);
         }
 
@@ -97,7 +103,9 @@ void Favorites::onGameFavoriteChanged(const std::vector<model::Game*>& game_list
         if (game->isFavorite()) {
             for (const model::GameFile* const file : game->filesModel()->entries()) {
                 QString written_path;
-                if (!file->fileinfo().exists()) {
+                if (file->hasUri()) {
+                    written_path = file->uri();
+                } else if (!file->fileinfo().exists()) {
                     written_path = file->path();
                 } else {
                     const QString full_path = ::clean_abs_path(file->fileinfo());
@@ -118,10 +126,12 @@ void Favorites::onGameFavoriteChanged(const std::vector<model::Game*>& game_list
 
 void Favorites::start_processing()
 {
+    m_future.waitForFinished();
+
     m_active_task = m_pending_task;
     m_pending_task.clear();
 
-    QtConcurrent::run([this]{
+    m_future = QtConcurrent::run([this]{
         emit startedWriting();
 
         while (true) {

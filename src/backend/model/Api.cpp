@@ -35,10 +35,17 @@ ApiObject::ApiObject(const backend::CliArgs&, QObject* parent)
 void ApiObject::clearGameData()
 {
     Q_ASSERT(m_collections);
+    std::vector<model::Collection*> old_collections = m_collections->entries();
     m_collections->update({});
 
     Q_ASSERT(m_all_games);
+    std::vector<model::Game*> old_games = m_all_games->entries();
     m_all_games->update({});
+
+    for (model::Collection* const coll : old_collections)
+        coll->deleteLater();
+    for (model::Game* const game : old_games)
+        game->deleteLater();
 }
 
 void ApiObject::setGameData(std::vector<model::Collection*>&& collections, std::vector<model::Game*>&& games)
@@ -90,21 +97,21 @@ void ApiObject::onGameFileLaunchRequested()
 
 void ApiObject::onGameLaunchOk()
 {
-    Q_ASSERT(m_launch_game_file);
+    if (!m_launch_game_file)
+        return;
     emit gameFileLaunched(m_launch_game_file);
 }
 
 void ApiObject::onGameLaunchError(QString msg)
 {
-    Q_ASSERT(m_launch_game_file);
     m_launch_game_file = nullptr;
     emit eventLaunchError(msg);
 }
 
 void ApiObject::onGameProcessFinished()
 {
-    Q_ASSERT(m_launch_game_file);
-    emit gameFileFinished(m_launch_game_file);
+    if (m_launch_game_file)
+        emit gameFileFinished(m_launch_game_file);
     m_launch_game_file = nullptr;
 }
 

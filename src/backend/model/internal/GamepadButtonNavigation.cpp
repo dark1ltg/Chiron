@@ -82,6 +82,7 @@ GamepadButtonNavigation::GamepadButtonNavigation(QObject* parent)
     }
 {
     for (const auto& pair : m_timers) {
+        pair.second->setSingleShot(true);
         connect(pair.second, &QTimer::timeout,
                 this, &GamepadButtonNavigation::onTimerTimeout);
     }
@@ -119,8 +120,10 @@ void GamepadButtonNavigation::onTimerTimeout()
     if (it == m_timers.cend())
         return;
 
-    const Qt::Key key = m_keys.at(it->first);
-        emit_key(key, QEvent::KeyRelease, true);
-        emit_key(key, QEvent::KeyPress, true);
+    // started before emitting, so a repeated press that calls stopAll() leaves no timer running
     timer->start(KEYDELAY_REPEAT);
+
+    const Qt::Key key = m_keys.at(it->first);
+    emit_key(key, QEvent::KeyRelease, true);
+    emit_key(key, QEvent::KeyPress, true);
 }

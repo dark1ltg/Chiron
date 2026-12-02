@@ -71,7 +71,7 @@ float srgb_to_linear(uint8_t srgb_val)
 {
     // NOTE: See "sRGB reverse transformation"
     const float u = srgb_val / 255.f;
-    return u <= 0.4045f
+    return u <= 0.04045f
         ? u / 12.92f
         : std::pow((u + 0.055f) / 1.055f, 2.4f);
 }
@@ -82,9 +82,9 @@ uint8_t linear_to_srgb(float linear_val)
     // NOTE: See "sRGB forward transformation"
     const float u = std::max(0.f, std::min(linear_val, 1.f));
     const float g = u <= 0.0031308f
-        ? u * 12.92
-        : 1.055 * std::pow(u, 1.f / 2.4f) - 0.055f;
-    return std::round(g * 255.f + 0.5f);
+        ? u * 12.92f
+        : 1.055f * std::pow(u, 1.f / 2.4f) - 0.055f;
+    return static_cast<uint8_t>(std::max(0.f, std::min(std::round(g * 255.f), 255.f)));
 }
 
 
@@ -174,9 +174,9 @@ QImage BlurhashProvider::requestImage(const QString& hash_url, QSize* out_size, 
     const std::vector<float> cos_y_table = create_cos_table(components_y, img_size.height());
 
     QImage out_img(img_size, QImage::Format_RGB888);
-    uchar* const out_img_data = out_img.bits();
 
     for (int img_y = 0; img_y < img_size.height(); img_y++) {
+        uchar* const row = out_img.scanLine(img_y);
         for (int img_x = 0; img_x < img_size.width(); img_x++) {
             FpColor out_color { 0, 0, 0 };
 
@@ -192,10 +192,10 @@ QImage BlurhashProvider::requestImage(const QString& hash_url, QSize* out_size, 
                 }
             }
 
-            const size_t pixeldata_idx = (img_y * img_size.width() + img_x) * 3;
-            out_img_data[pixeldata_idx + 0] = linear_to_srgb(out_color.r);
-            out_img_data[pixeldata_idx + 1] = linear_to_srgb(out_color.g);
-            out_img_data[pixeldata_idx + 2] = linear_to_srgb(out_color.b);
+            const size_t pixeldata_idx = static_cast<size_t>(img_x) * 3;
+            row[pixeldata_idx + 0] = linear_to_srgb(out_color.r);
+            row[pixeldata_idx + 1] = linear_to_srgb(out_color.g);
+            row[pixeldata_idx + 2] = linear_to_srgb(out_color.b);
         }
     }
 

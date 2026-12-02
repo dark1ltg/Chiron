@@ -27,6 +27,7 @@
 #include "utils/QmlHelpers.h"
 
 #include <QObject>
+#include <QPointer>
 
 
 /// Provides data access for QML
@@ -93,7 +94,7 @@ private slots:
 
 private:
     // game launching
-    model::GameFile* m_launch_game_file;
+    QPointer<model::GameFile> m_launch_game_file;
 
     // used to trigger re-rendering of texts on locale change
     QString emptyString() const { return QString(); }

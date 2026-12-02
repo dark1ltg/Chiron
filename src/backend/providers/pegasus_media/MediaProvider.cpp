@@ -38,7 +38,7 @@ namespace {
 const QStringList& allowed_asset_exts(AssetType type)
 {
     static const QStringList empty_list({});
-    static const QStringList image_exts { "png", "jpg", "webp", "apng" };
+    static const QStringList image_exts { "png", "jpg", "jpeg", "webp", "apng" };
     static const QStringList video_exts { "webm", "mp4", "avi" };
     static const QStringList audio_exts { "mp3", "ogg", "wav" };
 
@@ -57,7 +57,7 @@ const QStringList& allowed_asset_exts(AssetType type)
 AssetType detect_asset_type(const QString& basename, const QString& ext)
 {
     const AssetType type = pegasus_assets::str_to_type(basename);
-    if (allowed_asset_exts(type).contains(ext))
+    if (allowed_asset_exts(type).contains(ext, Qt::CaseInsensitive))
         return type;
 
     return AssetType::UNKNOWN;

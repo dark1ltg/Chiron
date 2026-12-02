@@ -197,11 +197,19 @@ void SearchContext::finalize_cleanup_games()
         delete game_ptr;
     }
 
-    // Remove entryless games
+    // Remove and delete entryless games
+    std::vector<model::Game*> entryless_games;
     for (auto& pair : m_collection_games) {
         std::vector<model::Game*>& game_list = pair.second;
+        for (model::Game* const ptr : game_list) {
+            if (m_game_entries.count(ptr) == 0)
+                entryless_games.emplace_back(ptr);
+        }
         VEC_REMOVE_IF(game_list, [this](model::Game* const ptr){ return m_game_entries.count(ptr) == 0; });
     }
+    VEC_REMOVE_DUPLICATES(entryless_games);
+    for (model::Game* const game_ptr : entryless_games)
+        delete game_ptr;
 
     // Remove empty game lists
     std::vector<model::Collection*> empty_list_keys;

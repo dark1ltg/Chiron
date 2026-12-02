@@ -183,6 +183,7 @@ Window {
     }
     Connections {
         target: multifileSelector.item
+        function onAccept() { content.focus = true; }
         function onCancel() { content.focus = true; }
     }
 
