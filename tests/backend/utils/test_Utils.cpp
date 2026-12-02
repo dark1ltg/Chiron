@@ -17,6 +17,7 @@
 
 #include <QtTest/QtTest>
 
+#include "providers/ProviderUtils.h"
 #include "utils/CommandTokenizer.h"
 #include "utils/PathTools.h"
 #include "utils/StringHelpers.h"
@@ -32,6 +33,8 @@ private slots:
 
     void escape_command();
     void escape_command_data();
+
+    void html_to_plain_text();
 
     void trimmed_str();
     void trimmed_str_data();
@@ -84,9 +87,21 @@ void test_Utils::escape_command_data()
     QTest::newRow("null") << QString() << QString();
     QTest::newRow("simple") << "testcmd" << "testcmd";
     QTest::newRow("spaces") << "test a b" << "'test a b'";
+    QTest::newRow("tab") << "test\ta" << "'test\ta'";
     QTest::newRow("single quote") << "test's cmd" << "\"test's cmd\"";
     QTest::newRow("double quote") << "test \"my\" cmd" << "'test \"my\" cmd'";
     QTest::newRow("mixed") << "test's \"my\" cmd" << "test's \"my\" cmd"; // no change
+}
+
+void test_Utils::html_to_plain_text()
+{
+    QCOMPARE(providers::html_to_plain_text(QString()), QString());
+    QCOMPARE(
+        providers::html_to_plain_text(QStringLiteral("<p>Hello <strong>World</strong>!</p><br/>Line 2 &amp; &quot;Quotes&quot; &#39;ok&#39;")),
+        QStringLiteral("Hello World!\n\nLine 2 & \"Quotes\" 'ok'"));
+    QCOMPARE(
+        providers::html_to_plain_text(QStringLiteral("<ul><li>One</li><li>Two&nbsp;&mdash;&nbsp;&#x2026;</li></ul>")),
+        QStringLiteral("- One\n- Two \u2014 \u2026"));
 }
 
 void test_Utils::trimmed_str()

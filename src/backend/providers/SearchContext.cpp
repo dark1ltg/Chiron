@@ -376,11 +376,52 @@ bool SearchContext::has_pending_downloads() const
 void SearchContext::abort_downloads()
 {
     m_aborted = true;
+    if (!m_download_queue.empty()) {
+        const size_t dropped = m_download_queue.size();
+        m_download_queue.clear();
+        m_pending_downloads -= dropped;
+    }
     const auto replies = std::move(m_active_replies);
     m_active_replies.clear();
     for (const QPointer<QNetworkReply>& reply : replies) {
         if (reply && !reply->isFinished())
             reply->abort();
+    }
+}
+
+void SearchContext::pump_download_queue()
+{
+    static constexpr size_t MAX_CONCURRENT_DOWNLOADS = 4;
+
+    if (m_aborted || !m_netman)
+        return;
+
+    while (m_inflight_downloads < MAX_CONCURRENT_DOWNLOADS && !m_download_queue.empty()) {
+        QueuedDownload next = std::move(m_download_queue.front());
+        m_download_queue.pop_front();
+
+        QNetworkRequest request(next.url);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+#if (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
+        request.setTransferTimeout(10000);
+#endif
+
+        m_inflight_downloads++;
+        QNetworkReply* const reply = m_netman->get(request);
+        m_active_replies.emplace_back(reply);
+
+        auto callback = std::move(next.callback);
+        QObject::connect(reply, &QNetworkReply::finished,
+            this, [this, reply, callback]{
+                if (m_inflight_downloads > 0)
+                    m_inflight_downloads--;
+                if (!m_aborted)
+                    callback(reply);
+                reply->deleteLater();
+                m_pending_downloads--;
+                emit downloadCompleted();
+                pump_download_queue();
+            });
     }
 }
 
@@ -394,25 +435,9 @@ SearchContext& SearchContext::schedule_download(
         return *this;
 
     m_pending_downloads++;
-
-    QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-#if (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
-    request.setTransferTimeout(10000);
-#endif
-
-    QNetworkReply* const reply = m_netman->get(request);
-    m_active_replies.emplace_back(reply);
+    m_download_queue.push_back({ url, on_finish_callback });
     emit downloadScheduled();
-
-    QObject::connect(reply, &QNetworkReply::finished,
-        this, [this, reply, on_finish_callback]{
-            if (!m_aborted)
-                on_finish_callback(reply);
-            reply->deleteLater();
-            m_pending_downloads--;
-            emit downloadCompleted();
-        });
+    pump_download_queue();
 
     return *this;
 }

@@ -23,7 +23,10 @@
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
+#include <QUrl>
 #include <atomic>
+#include <deque>
+#include <functional>
 #include <vector>
 
 namespace model { class Game; }
@@ -81,9 +84,17 @@ private:
 
     QNetworkAccessManager* m_netman = nullptr;
     std::atomic<size_t> m_pending_downloads;
+    size_t m_inflight_downloads = 0;
     bool m_aborted = false;
     bool m_finalized = false;
+    struct QueuedDownload {
+        QUrl url;
+        std::function<void(QNetworkReply* const)> callback;
+    };
+    std::deque<QueuedDownload> m_download_queue;
     std::vector<QPointer<QNetworkReply>> m_active_replies;
+
+    void pump_download_queue();
 
     HashMap<QString, model::Collection*> m_collections;
     HashMap<model::Collection*, std::vector<model::Game*>> m_collection_games;

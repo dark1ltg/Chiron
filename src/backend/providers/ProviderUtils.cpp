@@ -22,9 +22,13 @@
 #include "utils/CommandTokenizer.h"
 
 #include <QDir>
+#include <QFileInfo>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStringBuilder>
+#include <vector>
 
 
 namespace {
@@ -125,6 +129,29 @@ QString steam_flatpak_data_dir() {
         % STEAM_FLATPAK_PKG
         % QLatin1String("/data/Steam/");
 }
+
+bool is_flatpak_app_installed(const QString& app_id)
+{
+    if (app_id.isEmpty())
+        return false;
+    if (QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty())
+        return false;
+
+    QStringList flatpak_roots {
+        QStringLiteral("/var/lib/flatpak"),
+        paths::homePath() + QStringLiteral("/.local/share/flatpak"),
+    };
+    const QString user_dir = qEnvironmentVariable("FLATPAK_USER_DIR");
+    if (!user_dir.isEmpty())
+        flatpak_roots.prepend(user_dir);
+
+    for (const QString& root : flatpak_roots) {
+        const QString app_current = root % QLatin1String("/app/") % app_id % QLatin1String("/current");
+        if (QFileInfo::exists(app_current))
+            return true;
+    }
+    return false;
+}
 #endif // Q_OS_LINUX
 
 QString find_steam_call()
@@ -137,10 +164,11 @@ QString find_steam_call()
 #endif
 
 #ifdef Q_OS_LINUX
-    // Assume the Flatpak version exists if its steamapps directory is present
     const QString flatpak_data_dir = steam_flatpak_data_dir();
-    if (QFileInfo::exists(flatpak_data_dir + QLatin1String("steamapps")))
+    if (is_flatpak_app_installed(STEAM_FLATPAK_PKG)
+        && QFileInfo::exists(flatpak_data_dir + QLatin1String("steamapps"))) {
         return QLatin1String("flatpak run ") % STEAM_FLATPAK_PKG;
+    }
 #endif
 
 #ifdef Q_OS_MACOS
@@ -150,6 +178,73 @@ QString find_steam_call()
     // it should be in the PATH
     return QStringLiteral("steam");
 #endif
+}
+
+QString html_to_plain_text(const QString& raw)
+{
+    if (raw.isEmpty())
+        return {};
+
+    QString out = raw;
+    out.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    out.replace(QChar('\r'), QChar('\n'));
+
+    // Replace structural HTML tags with readable line breaks before stripping tags.
+    static const QRegularExpression rx_br(QStringLiteral(R"(<br\s*/?>)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_li_pair(QStringLiteral(R"(</li>\s*<li\b[^>]*>)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_block_end(QStringLiteral(R"(</(?:p|div|li|h[1-6]|tr|blockquote)>)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_li_start(QStringLiteral(R"(<li\b[^>]*>)"), QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_any_tag(QStringLiteral(R"(<[^>]+>)"));
+
+    out.replace(rx_br, QStringLiteral("\n"));
+    out.replace(rx_li_pair, QStringLiteral("\n- "));
+    out.replace(rx_li_start, QStringLiteral("\n- "));
+    out.replace(rx_block_end, QStringLiteral("\n"));
+    out.remove(rx_any_tag);
+
+    // Decode numeric entities first (&#NNN; and &#xHHH;).
+    static const QRegularExpression rx_num_entity(QStringLiteral(R"(&#(x[0-9a-fA-F]+|\d+);)"));
+    QRegularExpressionMatchIterator it = rx_num_entity.globalMatch(out);
+    struct Replacement { int start; int len; QString text; };
+    std::vector<Replacement> replacements;
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString code_str = m.captured(1);
+        bool ok = false;
+        const uint code = code_str.startsWith(QChar('x'), Qt::CaseInsensitive)
+            ? code_str.mid(1).toUInt(&ok, 16)
+            : code_str.toUInt(&ok, 10);
+        if (ok && code > 0 && code <= 0x10FFFF) {
+            const uint ucs4 = code;
+            replacements.push_back({ m.capturedStart(), m.capturedLength(), QString::fromUcs4(&ucs4, 1) });
+        }
+    }
+    for (auto rit = replacements.rbegin(); rit != replacements.rend(); ++rit)
+        out.replace(rit->start, rit->len, rit->text);
+
+    // Decode common named entities (&amp; last so double-encoded entities decode once cleanly).
+    out.replace(QLatin1String("&nbsp;"), QLatin1String(" "), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&quot;"), QLatin1String("\""), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&apos;"), QLatin1String("'"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&lt;"), QLatin1String("<"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&gt;"), QLatin1String(">"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&mdash;"), QStringLiteral("\u2014"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&ndash;"), QStringLiteral("\u2013"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&hellip;"), QStringLiteral("\u2026"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&trade;"), QStringLiteral("\u2122"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&reg;"), QStringLiteral("\u00AE"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&copy;"), QStringLiteral("\u00A9"), Qt::CaseInsensitive);
+    out.replace(QLatin1String("&amp;"), QLatin1String("&"), Qt::CaseInsensitive);
+
+    // Collapse runs of horizontal spaces and excess blank lines.
+    static const QRegularExpression rx_hspaces(QStringLiteral(R"([ \t]{2,})"));
+    static const QRegularExpression rx_line_spaces(QStringLiteral(R"([ \t]*\n[ \t]*)"));
+    static const QRegularExpression rx_many_newlines(QStringLiteral(R"(\n{3,})"));
+    out.replace(rx_hspaces, QStringLiteral(" "));
+    out.replace(rx_line_spaces, QStringLiteral("\n"));
+    out.replace(rx_many_newlines, QStringLiteral("\n\n"));
+
+    return out.trimmed();
 }
 
 } // namespace providers
