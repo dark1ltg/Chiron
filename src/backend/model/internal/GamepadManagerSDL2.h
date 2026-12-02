@@ -41,6 +41,14 @@ public:
     QString mapping_for_button(int, GamepadButton) const final;
     QString mapping_for_axis(int, GamepadAxis) const final;
 
+    static std::string update_sdl_mapping_string(
+        const std::string& current_mapping,
+        const std::string& guid,
+        const std::string& sanitized_name,
+        const char* recording_field,
+        const std::string& recording_value,
+        const char* platform_name);
+
 private slots:
     void poll();
 
@@ -78,7 +86,7 @@ private:
     std::string generate_mapping_for_field(const char* const, const char* const, const SDL_GameControllerButtonBind&);
     std::string generate_mapping(int);
     std::vector<std::string> m_custom_mappings;
-    void load_user_gamepaddb(const QString&);
+    void load_user_gamepaddb(const QString&, bool store_custom);
 };
 
 } // namespace model

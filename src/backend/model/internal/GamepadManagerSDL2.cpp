@@ -22,11 +22,13 @@
 #include "utils/StringHelpers.h"
 
 #include <QDataStream>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QStringBuilder>
 #include <QTextStream>
+#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -134,7 +136,7 @@ void try_register_default_mapping(int device_idx)
         "leftx:a0,lefty:a1,rightx:a2,righty:a3");
     const QString new_mapping = guid_str % QLatin1Char(',') % name % default_mapping;
 
-    if (SDL_GameControllerAddMapping(new_mapping.toLocal8Bit().data()) < 0) {
+    if (SDL_GameControllerAddMapping(new_mapping.toUtf8().constData()) < 0) {
         Log::error(LOGMSG("SDL2: failed to set the default layout for gamepad %1").arg(pretty_idx(device_idx)));
         print_sdl_error();
         return;
@@ -325,7 +327,7 @@ void write_mappings(const std::vector<std::string>& mappings)
     db_stream.setCodec("UTF-8");
 
     for (const std::string& mapping : mappings)
-        db_stream << mapping.data() << '\n';
+        db_stream << QString::fromUtf8(mapping.data(), static_cast<int>(mapping.size())) << '\n';
 
     db_stream.flush();
     if (db_stream.status() != QTextStream::Ok || !db_file.commit()) {
@@ -372,8 +374,17 @@ void GamepadManagerSDL2::start(const backend::CliArgs& args)
             print_sdl_error();
     }
 
-    for (const QString& dir : paths::configDirs())
-        load_user_gamepaddb(dir);
+    m_custom_mappings.clear();
+    const QString user_dir = QDir::cleanPath(paths::writableConfigDir());
+    const QStringList& dirs = paths::configDirs();
+    // SDL2 mappings are last-write-wins: load lowest-priority system dirs first
+    // and the user's writable config last so user overrides always win.
+    for (auto it = dirs.crbegin(); it != dirs.crend(); ++it) {
+        if (QDir::cleanPath(*it) == user_dir)
+            continue;
+        load_user_gamepaddb(*it, false);
+    }
+    load_user_gamepaddb(paths::writableConfigDir(), true);
 
     m_poll_timer.start(16);
 }
@@ -387,12 +398,13 @@ void GamepadManagerSDL2::stop()
         emit disconnected(entry.first);
     m_trigger_pressed.clear();
     m_iid_to_device.clear();
+    m_custom_mappings.clear();
 
     SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
     SDL_QuitSubSystem(SDL_INIT_JOYSTICK);
 }
 
-void GamepadManagerSDL2::load_user_gamepaddb(const QString& dir)
+void GamepadManagerSDL2::load_user_gamepaddb(const QString& dir, bool store_custom)
 {
     constexpr size_t GUID_HEX_CNT = 16;
     constexpr size_t GUID_STR_LEN = GUID_HEX_CNT * 2;
@@ -444,7 +456,8 @@ void GamepadManagerSDL2::load_user_gamepaddb(const QString& dir)
             print_sdl_error();
             continue;
         }
-        update_mapping_store(std::move(new_mapping));
+        if (store_custom)
+            update_mapping_store(std::move(new_mapping));
     }
 }
 
@@ -543,10 +556,10 @@ void GamepadManagerSDL2::add_controller_by_idx(int device_idx)
 
     const auto mapping = freeable_str(SDL_GameControllerMapping(pad));
     if (mapping)
-        Log::info(LOGMSG("SDL2: layout for gamepad %1 set to `%2`").arg(pretty_idx(iid), mapping.get()));
+        Log::info(LOGMSG("SDL2: layout for gamepad %1 set to `%2`").arg(pretty_idx(iid), QString::fromUtf8(mapping.get())));
 
     const char* const raw_name = SDL_GameControllerName(pad);
-    QString name = raw_name ? QLatin1String(raw_name).trimmed() : QString();
+    QString name = raw_name ? QString::fromUtf8(raw_name).trimmed() : QString();
 
     m_iid_to_device.emplace(iid, device_ptr(pad, SDL_GameControllerClose));
 
@@ -663,6 +676,105 @@ std::string GamepadManagerSDL2::generate_mapping_for_field(const char* const fie
     return std::string(field) + ':' + value;
 }
 
+std::string GamepadManagerSDL2::update_sdl_mapping_string(
+    const std::string& current_mapping,
+    const std::string& guid,
+    const std::string& sanitized_name,
+    const char* const recording_field,
+    const std::string& recording_value,
+    const char* const platform_name)
+{
+    if (current_mapping.empty())
+        return {};
+
+    std::vector<std::string> tokens;
+    size_t start = 0;
+    while (start <= current_mapping.size()) {
+        const size_t comma = current_mapping.find(',', start);
+        if (comma == std::string::npos) {
+            tokens.emplace_back(current_mapping.substr(start));
+            break;
+        }
+        tokens.emplace_back(current_mapping.substr(start, comma - start));
+        start = comma + 1;
+    }
+
+    if (tokens.size() < 2)
+        return {};
+
+    const std::string out_guid = !guid.empty() ? guid : utils::trimmed(tokens[0].c_str());
+    const std::string out_name = !sanitized_name.empty() ? sanitized_name : sanitize_sdl_name(tokens[1].c_str());
+    if (out_guid.empty())
+        return {};
+
+    auto is_binding_conflict = [&recording_value](const std::string& val) -> bool {
+        if (recording_value.empty() || val.empty())
+            return false;
+        const char first = val.front();
+        if (first != 'b' && first != 'a' && first != 'h' && first != '+' && first != '-')
+            return false;
+        if (val == recording_value)
+            return true;
+        // Treat inverted full-axis binding (e.g. "a1~") as conflicting with "a1".
+        if (val.back() == '~' && val.size() - 1 == recording_value.size()
+            && val.compare(0, recording_value.size(), recording_value) == 0) {
+            return true;
+        }
+        return false;
+    };
+
+    std::vector<std::string> list;
+    list.reserve(tokens.size() + 2);
+    list.emplace_back(out_guid);
+    list.emplace_back(out_name);
+
+    const bool has_recording = recording_field && recording_field[0] != '\0';
+    for (size_t i = 2; i < tokens.size(); ++i) {
+        const std::string& entry = tokens[i];
+        if (entry.empty())
+            continue;
+        const size_t colon = entry.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 >= entry.size())
+            continue;
+
+        const std::string key = entry.substr(0, colon);
+        const std::string val = entry.substr(colon + 1);
+        if (key == "platform")
+            continue;
+
+        const std::string base_key = (!key.empty() && (key.front() == '+' || key.front() == '-'))
+            ? key.substr(1)
+            : key;
+
+        if (has_recording) {
+            if (base_key == recording_field)
+                continue;
+            if (is_binding_conflict(val))
+                continue;
+        }
+
+        list.emplace_back(entry);
+    }
+
+    if (has_recording && !recording_value.empty())
+        list.emplace_back(std::string(recording_field) + ':' + recording_value);
+
+    std::sort(list.begin() + 2, list.end());
+    if (platform_name && platform_name[0] != '\0')
+        list.emplace_back(std::string("platform:") + platform_name);
+
+    size_t out_len = 0;
+    for (const std::string& item : list)
+        out_len += item.size() + 1;
+
+    std::string out;
+    out.reserve(out_len);
+    for (std::string& item : list)
+        out += std::move(item) + ',';
+
+    return out;
+}
+
 std::string GamepadManagerSDL2::generate_mapping(int device_id)
 {
     const auto dev_it = m_iid_to_device.find(device_id);
@@ -677,16 +789,37 @@ std::string GamepadManagerSDL2::generate_mapping(int device_id)
     const SDL_JoystickGUID guid = SDL_JoystickGetGUID(joystick);
     SDL_JoystickGetGUIDString(guid, guid_raw_str.data(), guid_raw_str.size());
 
-    const char* const raw_name = SDL_GameControllerName(pad_ptr.get());
-    std::vector<std::string> list;
-        list.emplace_back(utils::trimmed(guid_raw_str.data()));
-        list.emplace_back(sanitize_sdl_name(raw_name));
+    const std::string guid_str = utils::trimmed(guid_raw_str.data());
+    const std::string name_str = sanitize_sdl_name(SDL_GameControllerName(pad_ptr.get()));
 
     const char* const recording_field = m_recording.is_active()
         ? (m_recording.target_button != GamepadButton::INVALID)
             ? to_fieldname(m_recording.target_button)
             : to_fieldname(m_recording.target_axis)
         : nullptr;
+
+    const char* const platform_name = (version(2, 0, 5) <= m_sdl_version)
+        ? SDL_GetPlatform()
+        : nullptr;
+
+    // Start from SDL2's verbatim mapping string so axis modifiers (+, -, ~) on
+    // unaffected bindings are preserved instead of stripped by GetBindForAxis.
+    const auto existing_mapping = freeable_str(SDL_GameControllerMapping(pad_ptr.get()));
+    if (existing_mapping) {
+        std::string updated = update_sdl_mapping_string(
+            existing_mapping.get(),
+            guid_str,
+            name_str,
+            recording_field,
+            m_recording.value,
+            platform_name);
+        if (!updated.empty())
+            return updated;
+    }
+
+    std::vector<std::string> list;
+    list.emplace_back(guid_str);
+    list.emplace_back(name_str);
 
 #define GEN(TYPE, MAX) \
     for (int idx = 0; idx < MAX; idx++) { \
@@ -705,8 +838,8 @@ std::string GamepadManagerSDL2::generate_mapping(int device_id)
 #undef GEN
 
     std::sort(list.begin() + 2, list.end());
-    if (version(2, 0, 5) <= m_sdl_version)
-        list.emplace_back(std::string("platform:") + SDL_GetPlatform());
+    if (platform_name)
+        list.emplace_back(std::string("platform:") + platform_name);
 
     size_t out_len = 0;
     for (const std::string& item : list)
