@@ -107,7 +107,6 @@ Provider& SkraperAssetsProvider::run(SearchContext& sctx)
     };
 
     constexpr auto DIR_FILTERS = QDir::Files | QDir::Readable | QDir::NoDotAndDotDot;
-    constexpr auto DIR_FLAGS = QDirIterator::Subdirectories | QDirIterator::FollowSymlinks;
 
 
     const HashMap<QString, model::Game*> extless_path_to_game = build_gamepath_db(sctx.current_filepath_to_entry_map());
@@ -127,21 +126,18 @@ Provider& SkraperAssetsProvider::run(SearchContext& sctx)
                     const QString search_dir = game_media_dir % dir_name;
                     const int subpath_len = media_dir_subpath.length() + dir_name.length();
 
-                    QDirIterator dir_it(search_dir, DIR_FILTERS, DIR_FLAGS);
-                    while (dir_it.hasNext()) {
-                        dir_it.next();
-                        const QFileInfo finfo = dir_it.fileInfo();
-
+                    ::visit_dir_tree_safe(search_dir, DIR_FILTERS, [&](const QFileInfo& finfo) {
                         const QString game_path = ::clean_abs_dir(finfo).remove(root_dir.length(), subpath_len)
                                                 % '/' % finfo.completeBaseName();
                         const auto it = extless_path_to_game.find(game_path);
                         if (it == extless_path_to_game.cend())
-                            continue;
+                            return true;
 
                         model::Game& game = *(it->second);
-                        game.assetsMut().add_file(asset_type, dir_it.filePath());
+                        game.assetsMut().add_file(asset_type, finfo.filePath());
                         found_assets_cnt++;
-                    }
+                        return true;
+                    });
                 }
             }
         }

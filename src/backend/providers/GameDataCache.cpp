@@ -162,9 +162,13 @@ void add_metadata_fingerprints(QJsonArray& out, const QString& dir_path)
         QStringLiteral("*.metadata.pegasus.txt"),
         QStringLiteral("*.metadata.txt"),
     };
+    QStringList matched_files;
     QDirIterator it(dir.absolutePath(), filters, QDir::Files | QDir::NoSymLinks);
     while (it.hasNext())
-        add_file_fingerprint(out, it.next());
+        matched_files.append(it.next());
+    matched_files.sort();
+    for (const QString& path : qAsConst(matched_files))
+        add_file_fingerprint(out, path);
 }
 
 #ifdef Q_OS_LINUX
@@ -433,8 +437,12 @@ bool GameDataCache::load(
             continue;
 
         model::Collection* collection = sctx.get_or_create_collection(name);
-        collection->setSortBy(obj.value(QStringLiteral("sort_by")).toString());
-        collection->setShortName(obj.value(QStringLiteral("short_name")).toString());
+        const QString coll_sort_by = obj.value(QStringLiteral("sort_by")).toString();
+        if (!coll_sort_by.isEmpty())
+            collection->setSortBy(coll_sort_by);
+        const QString short_name = obj.value(QStringLiteral("short_name")).toString();
+        if (!short_name.isEmpty())
+            collection->setShortName(short_name);
         collection->setSummary(obj.value(QStringLiteral("summary")).toString());
         collection->setDescription(obj.value(QStringLiteral("description")).toString());
         collection->setCommonLaunchCmd(obj.value(QStringLiteral("common_launch_cmd")).toString());
@@ -454,7 +462,9 @@ bool GameDataCache::load(
 
         model::Game* game = sctx.create_game();
         game->setTitle(title);
-        game->setSortBy(obj.value(QStringLiteral("sort_by")).toString());
+        const QString game_sort_by = obj.value(QStringLiteral("sort_by")).toString();
+        if (!game_sort_by.isEmpty())
+            game->setSortBy(game_sort_by);
         const QString slug = obj.value(QStringLiteral("slug")).toString();
         if (!slug.isEmpty())
             game->setSlug(slug);
@@ -497,8 +507,11 @@ bool GameDataCache::load(
             else if (!path.isEmpty())
                 game_file = sctx.game_add_filepath(*game, path);
 
-            if (game_file)
-                game_file->setName(file_obj.value(QStringLiteral("name")).toString());
+            if (game_file) {
+                const QString file_name = file_obj.value(QStringLiteral("name")).toString();
+                if (!file_name.isEmpty())
+                    game_file->setName(file_name);
+            }
         }
     }
 

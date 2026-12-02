@@ -17,6 +17,9 @@
 
 #pragma once
 
+#include <QDir>
+#include <functional>
+
 class QString;
 class QFileInfo;
 
@@ -30,6 +33,14 @@ QString pretty_path(const QFileInfo&);
 QString pretty_dir(const QFileInfo&);
 /// Returns a displayable path
 QString pretty_path(const QString&);
+
+/// Recursively visits entries under `root_dir`, following symlinks without
+/// looping on symlink cycles. For directory entries (when QDir::Dirs is set in
+/// `entry_filters`), returning false from `on_entry` skips recursing into it.
+void visit_dir_tree_safe(
+    const QString& root_dir,
+    QDir::Filters entry_filters,
+    const std::function<bool(const QFileInfo&)>& on_entry);
 
 template <typename T>
 void pretty_dir(T) = delete;

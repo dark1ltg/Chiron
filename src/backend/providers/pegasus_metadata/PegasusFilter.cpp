@@ -192,7 +192,6 @@ void apply_filter(FileFilter& filter, SearchContext& sctx)
 
     constexpr auto entry_filters_files = QDir::Files | QDir::NoDotAndDotDot;
     constexpr auto entry_filters_all = QDir::Dirs | entry_filters_files;
-    constexpr auto entry_flags = QDirIterator::FollowSymlinks | QDirIterator::Subdirectories;
     for (const QString& filter_dir : filter.directories) {
         Q_ASSERT(!filter_dir.isEmpty());
 
@@ -212,13 +211,12 @@ void apply_filter(FileFilter& filter, SearchContext& sctx)
             if (file_passes_filter(subdir_finfo, filter, exclude_files))
                 accept_filtered_file(::clean_abs_path(subdir_finfo), collection, sctx);
 
-            QDirIterator subdir_it(subdir, entry_filters_all, entry_flags);
-            while (subdir_it.hasNext()) {
-                subdir_it.next();
-                const QString path = ::clean_abs_path(subdir_it.fileInfo());
-                if (file_passes_filter(subdir_it.fileInfo(), filter, exclude_files))
+            ::visit_dir_tree_safe(subdir, entry_filters_all, [&](const QFileInfo& finfo) {
+                const QString path = ::clean_abs_path(finfo);
+                if (file_passes_filter(finfo, filter, exclude_files))
                     accept_filtered_file(path, collection, sctx);
-            }
+                return true;
+            });
         }
     }
 }

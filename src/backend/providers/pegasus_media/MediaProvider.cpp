@@ -108,7 +108,6 @@ MediaProvider::MediaProvider(QObject* parent)
 Provider& MediaProvider::run(SearchContext& sctx)
 {
     constexpr auto dir_filters = QDir::Files | QDir::NoDotAndDotDot;
-    constexpr auto dir_flags = QDirIterator::Subdirectories | QDirIterator::FollowSymlinks;
     const std::array<QLatin1String, 2> MEDIA_SUBDIRS {
         QLatin1String("/media"),
         QLatin1String("/.media"),
@@ -120,22 +119,19 @@ Provider& MediaProvider::run(SearchContext& sctx)
         for (const QLatin1String& media_subdir_name : MEDIA_SUBDIRS) {
             const QString media_dir = dir_base % media_subdir_name;
 
-            QDirIterator dir_it(media_dir, dir_filters, dir_flags);
-            while (dir_it.hasNext()) {
-                dir_it.next();
-                const QFileInfo fileinfo = dir_it.fileInfo();
-
+            ::visit_dir_tree_safe(media_dir, dir_filters, [&](const QFileInfo& fileinfo) {
                 const QString lookup_key = ::clean_abs_dir(fileinfo).remove(dir_base.length(), media_subdir_name.size());
                 const auto lookup_it = lookup_map.find(lookup_key);
                 if (lookup_it == lookup_map.cend())
-                    continue;
+                    return true;
 
                 const AssetType asset_type = detect_asset_type(fileinfo.completeBaseName(), fileinfo.suffix());
                 if (asset_type == AssetType::UNKNOWN)
-                    continue;
+                    return true;
 
-                lookup_it->second->assetsMut().add_file(asset_type, dir_it.filePath());
-            }
+                lookup_it->second->assetsMut().add_file(asset_type, fileinfo.filePath());
+                return true;
+            });
         }
     }
 

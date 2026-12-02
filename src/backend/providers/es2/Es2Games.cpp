@@ -62,7 +62,9 @@ std::vector<QString> read_mame_blacklists(const QString& log_tag, const std::vec
 {
     using L1Str = QLatin1String;
 
-    const QString resources_path = possible_config_dirs.front() % L1Str("/resources/");
+    if (possible_config_dirs.empty())
+        return {};
+
     const std::vector<std::pair<L1Str, L1Str>> blacklists {
         { L1Str("mamebioses.xml"), L1Str("bios") },
         { L1Str("mamedevices.xml"), L1Str("device") },
@@ -72,30 +74,33 @@ std::vector<QString> read_mame_blacklists(const QString& log_tag, const std::vec
 
     // TODO: C++17
     for (const auto& blacklist_entry : blacklists) {
-        const QString file_path = resources_path % blacklist_entry.first;
-        QFile file(file_path);
-        if (!file.open(QFile::ReadOnly | QFile::Text))
-            continue;
-
-        const QString line_head = QStringLiteral("<%1>").arg(blacklist_entry.second);
-        const QString line_tail = QStringLiteral("</%1>").arg(blacklist_entry.second);
-
-        QTextStream stream(&file);
-        stream.setCodec("UTF-8");
-
-        QString line;
-        int hit_count = 0;
-        while (stream.readLineInto(&line, 128)) {
-            const bool is_valid = line.startsWith(line_head) && line.endsWith(line_tail);
-            if (!is_valid)
+        for (const QString& config_dir : possible_config_dirs) {
+            const QString file_path = config_dir % L1Str("/resources/") % blacklist_entry.first;
+            QFile file(file_path);
+            if (!file.open(QFile::ReadOnly | QFile::Text))
                 continue;
 
-            const int len = line.length() - line_head.length() - line_tail.length();
-            out.emplace_back(line.mid(line_head.length(), len));
-            hit_count++;
-        }
+            const QString line_head = QStringLiteral("<%1>").arg(blacklist_entry.second);
+            const QString line_tail = QStringLiteral("</%1>").arg(blacklist_entry.second);
 
-        Log::info(log_tag, LOGMSG("Found `%1`, %2 entries loaded").arg(file_path, QString::number(hit_count)));
+            QTextStream stream(&file);
+            stream.setCodec("UTF-8");
+
+            QString line;
+            int hit_count = 0;
+            while (stream.readLineInto(&line, 128)) {
+                const bool is_valid = line.startsWith(line_head) && line.endsWith(line_tail);
+                if (!is_valid)
+                    continue;
+
+                const int len = line.length() - line_head.length() - line_tail.length();
+                out.emplace_back(line.mid(line_head.length(), len));
+                hit_count++;
+            }
+
+            Log::info(log_tag, LOGMSG("Found `%1`, %2 entries loaded").arg(file_path, QString::number(hit_count)));
+            break;
+        }
     }
 
     return out;
@@ -120,14 +125,13 @@ size_t find_games_for(
         const QString media_prefix = media_dir + QLatin1Char('/');
 
         constexpr auto subdir_filters = QDir::Dirs | QDir::Readable | QDir::NoDotAndDotDot;
-        constexpr auto subdir_flags = QDirIterator::FollowSymlinks | QDirIterator::Subdirectories;
-        QDirIterator dirs_it(clean_root, subdir_filters, subdir_flags);
-        while (dirs_it.hasNext()) {
-            const QString dir = QDir::cleanPath(dirs_it.next());
+        ::visit_dir_tree_safe(clean_root, subdir_filters, [&](const QFileInfo& finfo) {
+            const QString dir = QDir::cleanPath(finfo.filePath());
             if (dir == media_dir || dir.startsWith(media_prefix))
-                continue;
+                return false;
             result.append(dir);
-        }
+            return true;
+        });
 
         result.append(clean_root);
         return result;

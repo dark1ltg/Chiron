@@ -74,6 +74,14 @@ void ProviderManager::run(const bool force_refresh)
         return;
 
     m_aborted.store(false);
+    for (model::Game* game : m_found_games) {
+        if (game && !game->parent())
+            delete game;
+    }
+    for (model::Collection* coll : m_found_collections) {
+        if (coll && !coll->parent())
+            delete coll;
+    }
     m_found_games.clear();
     m_found_collections.clear();
 
