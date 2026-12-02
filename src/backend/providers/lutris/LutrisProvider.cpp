@@ -144,7 +144,7 @@ Provider& LutrisProvider::run(SearchContext& sctx)
     if (!channel.hasTable(QStringLiteral("games")))
         return *this;
 
-    QSqlQuery query;
+    QSqlQuery query(channel.db());
     query.prepare(QLatin1String("SELECT * FROM games WHERE installed = 1"));
     if (!query.exec()) {
         Log::warning(display_name(), LOGMSG("Could not query game data: %1").arg(query.lastError().text()));

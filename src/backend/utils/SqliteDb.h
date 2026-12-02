@@ -39,6 +39,8 @@ public:
 
     bool hasTable(const QString& table_name);
 
+    QSqlDatabase& db() { return m_db; }
+
 private:
     QSqlDatabase m_db;
 };

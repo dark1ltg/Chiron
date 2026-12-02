@@ -55,7 +55,7 @@ void on_create_table_fail(const QString& log_tag, QSqlQuery& query)
 bool create_missing_tables(const QString& log_tag, SqliteDb& channel)
 {
     if (!channel.hasTable(QStringLiteral("paths"))) {
-        QSqlQuery query;
+        QSqlQuery query(channel.db());
         query.prepare(QStringLiteral(
             "CREATE TABLE paths"
               "(" "id INTEGER PRIMARY KEY"
@@ -68,7 +68,7 @@ bool create_missing_tables(const QString& log_tag, SqliteDb& channel)
         }
     }
     if (!channel.hasTable(QStringLiteral("plays"))) {
-        QSqlQuery query;
+        QSqlQuery query(channel.db());
         query.prepare(QStringLiteral(
             "CREATE TABLE plays"
               "(" "id INTEGER PRIMARY KEY"
@@ -86,10 +86,10 @@ bool create_missing_tables(const QString& log_tag, SqliteDb& channel)
     return true;
 }
 
-int get_path_id(const QString& log_tag, const QString& game_key, bool insert_on_missing = true)
+int get_path_id(QSqlDatabase& db, const QString& log_tag, const QString& game_key, bool insert_on_missing = true)
 {
     {
-        QSqlQuery query;
+        QSqlQuery query(db);
         query.prepare(QStringLiteral("SELECT id FROM paths WHERE path = ?;"));
         query.addBindValue(game_key);
         if (!query.exec()) {
@@ -101,7 +101,7 @@ int get_path_id(const QString& log_tag, const QString& game_key, bool insert_on_
     }
     // no hit -> insert
     if (insert_on_missing) {
-        QSqlQuery query;
+        QSqlQuery query(db);
         query.prepare(QStringLiteral("INSERT INTO paths VALUES(null, ?);"));
         query.addBindValue(game_key);
         if (!query.exec()) {
@@ -110,7 +110,7 @@ int get_path_id(const QString& log_tag, const QString& game_key, bool insert_on_
         }
     }
     if (insert_on_missing) {
-        QSqlQuery query;
+        QSqlQuery query(db);
         query.prepare(QStringLiteral("SELECT last_insert_rowid() FROM paths;"));
         if (!query.exec()) {
             print_query_error(log_tag, query);
@@ -123,13 +123,13 @@ int get_path_id(const QString& log_tag, const QString& game_key, bool insert_on_
     return -1;
 }
 
-void save_play_entry(const QString& log_tag, const int path_id, const QDateTime& start_time, const qint64 duration)
+void save_play_entry(QSqlDatabase& db, const QString& log_tag, const int path_id, const QDateTime& start_time, const qint64 duration)
 {
     Q_ASSERT(path_id != -1);
     Q_ASSERT(start_time.isValid());
     Q_ASSERT(0 <= duration);
 
-    QSqlQuery query;
+    QSqlQuery query(db);
     query.prepare(QStringLiteral("INSERT INTO plays VALUES(null, ?, ?, ?);"));
     query.addBindValue(path_id);
     query.addBindValue(start_time.toSecsSinceEpoch());
@@ -138,13 +138,13 @@ void save_play_entry(const QString& log_tag, const int path_id, const QDateTime&
         print_query_error(log_tag, query);
 }
 
-void migrate_play_entry(const QString& log_tag, int old_path_id, int new_path_id)
+void migrate_play_entry(QSqlDatabase& db, const QString& log_tag, int old_path_id, int new_path_id)
 {
     Q_ASSERT(old_path_id != -1);
     Q_ASSERT(new_path_id != -1);
 
     // update plays to use new path
-    QSqlQuery update_plays_query;
+    QSqlQuery update_plays_query(db);
     update_plays_query.prepare(QStringLiteral("UPDATE plays SET path_id = ? WHERE path_id = ?;"));
     update_plays_query.addBindValue(new_path_id);
     update_plays_query.addBindValue(old_path_id);
@@ -154,7 +154,7 @@ void migrate_play_entry(const QString& log_tag, int old_path_id, int new_path_id
     }
 
     // delete old path
-    QSqlQuery delete_path_query;
+    QSqlQuery delete_path_query(db);
     delete_path_query.prepare(QStringLiteral("DELETE FROM paths WHERE id = ?;"));
     delete_path_query.addBindValue(old_path_id);
     if (!delete_path_query.exec())
@@ -212,7 +212,7 @@ Provider& PlaytimeStats::run(SearchContext& sctx)
         if (!channel.hasTable(QStringLiteral("paths")) || !channel.hasTable(QStringLiteral("plays")))
             return *this;
 
-        QSqlQuery query;
+        QSqlQuery query(channel.db());
         query.prepare(QStringLiteral(
             "SELECT paths.path, plays.start_time, plays.duration"
             " FROM plays"
@@ -342,9 +342,9 @@ void PlaytimeStats::start_processing()
                             else if (entry.gamefile->hasUri())
                                 path = entry.gamefile->uri();
 
-                            const int path_id = get_path_id(display_name(), path);
+                            const int path_id = get_path_id(channel.db(), display_name(), path);
                             if (path_id >= 0)
-                                save_play_entry(display_name(), path_id, entry.launch_time, entry.duration);
+                                save_play_entry(channel.db(), display_name(), path_id, entry.launch_time, entry.duration);
                         }
 
                         for (const MigrationQueueEntry& entry : m_active_migrations) {
@@ -354,15 +354,15 @@ void PlaytimeStats::start_processing()
                             const QString uri = entry.gamefile->uri();
 
                             const QString path = ::clean_abs_path(entry.gamefile->fileinfo());
-                            const int old_path_id = get_path_id(display_name(), path, false);
+                            const int old_path_id = get_path_id(channel.db(), display_name(), path, false);
                             // no path ID to migrate
                             if (old_path_id == -1)
                                 continue;
 
-                            const int new_path_id = get_path_id(display_name(), uri);
+                            const int new_path_id = get_path_id(channel.db(), display_name(), uri);
                             if (new_path_id >= 0) {
                                 Log::info(LOGMSG("Migrating playtime stats for '%1'.").arg(uri));
-                                migrate_play_entry(display_name(), old_path_id, new_path_id);
+                                migrate_play_entry(channel.db(), display_name(), old_path_id, new_path_id);
                             }
                         }
 

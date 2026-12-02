@@ -19,21 +19,36 @@
 
 #include <QStringList>
 
+#include <atomic>
+
+
+namespace {
+// Qt SQL connections must not be shared between threads, and the playtime
+// writer can run while a scan reads other databases, so every handle gets
+// its own connection instead of `qt_sql_default_connection`.
+QString unique_connection_name()
+{
+    static std::atomic<quint64> counter { 0 };
+    return QStringLiteral("pegasus_sqlite_") + QString::number(++counter);
+}
+} // namespace
+
 
 SqliteDb::SqliteDb(const QString& db_path)
-    : m_db(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE")))
+    : m_db(QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), unique_connection_name()))
 {
     m_db.setDatabaseName(db_path);
 }
 
 SqliteDb::~SqliteDb()
 {
-    if (!m_db.isOpen())
+    const QString connection = m_db.connectionName();
+    if (connection.isEmpty())
         return;
 
-    m_db.rollback();
+    if (m_db.isOpen())
+        m_db.rollback();
 
-    const auto connection = m_db.connectionName();
     m_db = QSqlDatabase();
     QSqlDatabase::removeDatabase(connection);
 }
