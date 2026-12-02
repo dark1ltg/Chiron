@@ -7,11 +7,17 @@ set -o xtrace
 SUFFIX=$(git describe --always)_${QT_TARGET}
 DEB_REGEX_LATEST='^alpha([0-9]+)-([0-9]+)-g[0-9a-f]+_.*'
 DEB_REGEX_STABLE='^alpha([0-9]+)_.*'
+DEB_REGEX_V_LATEST='^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)-g[0-9a-f]+_.*'
+DEB_REGEX_V_STABLE='^v([0-9]+\.[0-9]+\.[0-9]+)_.*'
 
 if [[ "$SUFFIX" =~ $DEB_REGEX_LATEST ]]; then
   DEB_VER=$(echo $SUFFIX | sed -r "s/${DEB_REGEX_LATEST}/0.\1.\2/")
 elif [[ "$SUFFIX" =~ $DEB_REGEX_STABLE ]]; then
   DEB_VER=$(echo $SUFFIX | sed -r "s/${DEB_REGEX_STABLE}/0.\1.0/")
+elif [[ "$SUFFIX" =~ $DEB_REGEX_V_LATEST ]]; then
+  DEB_VER=$(echo $SUFFIX | sed -r "s/${DEB_REGEX_V_LATEST}/\1+git\2/")
+elif [[ "$SUFFIX" =~ $DEB_REGEX_V_STABLE ]]; then
+  DEB_VER=$(echo $SUFFIX | sed -r "s/${DEB_REGEX_V_STABLE}/\1/")
 else
   echo "Unrecognized suffix ${SUFFIX}"
   exit 1
