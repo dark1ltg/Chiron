@@ -21,7 +21,9 @@
 #include "utils/NoCopyNoMove.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QStringList>
+#include <atomic>
 #include <vector>
 
 namespace model { class Game; }
@@ -40,6 +42,7 @@ class SearchContext : public QObject {
 public:
     explicit SearchContext(QObject* parent = nullptr);
     explicit SearchContext(QStringList, QObject* parent = nullptr);
+    ~SearchContext() override;
     NO_COPY_NO_MOVE(SearchContext)
 
     model::Collection* get_or_create_collection(const QString&);
@@ -63,6 +66,7 @@ public:
     bool has_network() const;
     SearchContext& schedule_download(const QUrl&, const std::function<void(QNetworkReply* const)>&);
     bool has_pending_downloads() const;
+    void abort_downloads();
 
     const HashMap<QString, model::GameFile*>& current_filepath_to_entry_map() const { return m_filepath_to_gamefile; }
     std::pair<std::vector<model::Collection*>, std::vector<model::Game*>> finalize(QObject* const parent = nullptr);
@@ -77,6 +81,9 @@ private:
 
     QNetworkAccessManager* m_netman = nullptr;
     std::atomic<size_t> m_pending_downloads;
+    bool m_aborted = false;
+    bool m_finalized = false;
+    std::vector<QPointer<QNetworkReply>> m_active_replies;
 
     HashMap<QString, model::Collection*> m_collections;
     HashMap<model::Collection*, std::vector<model::Game*>> m_collection_games;

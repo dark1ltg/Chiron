@@ -390,11 +390,11 @@ void Metadata::apply_game_entry(ParserState& ps, const metafile::Entry& entry, S
                     return;
                 }
 
-                const int y = qMax(1, rx_match.captured(1).toInt());
-                const int m = qBound(1, rx_match.captured(3).toInt(), 12);
-                const int d = qBound(1, rx_match.captured(5).toInt(), 31);
+                const int y = rx_match.captured(1).toInt();
+                const int m = rx_match.captured(3).isEmpty() ? 1 : rx_match.captured(3).toInt();
+                const int d = rx_match.captured(5).isEmpty() ? 1 : rx_match.captured(5).toInt();
                 QDate date(y, m, d);
-                if (!date.isValid()) {
+                if (y < 1 || !date.isValid()) {
                     print_warning(ps, entry, LOGMSG("Invalid date"));
                     return;
                 }

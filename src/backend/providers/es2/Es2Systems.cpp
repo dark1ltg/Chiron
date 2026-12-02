@@ -83,7 +83,7 @@ providers::es2::SystemEntry read_system_entry(const QString& log_tag, QXmlStream
     while (xml.readNextStartElement()) {
         const auto it = find_by_str_ref(xml_props, xml.name());
         if (it != xml_props.end())
-            it->second = xml.readElementText();
+            it->second = xml.readElementText().trimmed();
         else
             xml.skipCurrentElement();
     }

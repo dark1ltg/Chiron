@@ -176,8 +176,10 @@ Provider& LutrisProvider::run(SearchContext& sctx)
     using QSP = QStandardPaths;
     const QString base_path_banners = assetdir + QLatin1String("banners/");
     const QString base_path_coverart = assetdir + QLatin1String("coverart/");
-    const QString base_path_icons = QSP::standardLocations(QSP::GenericDataLocation).constFirst()
-        + QLatin1String("/icons/hicolor/128x128/apps/lutris_");
+    const QStringList data_locations = QSP::standardLocations(QSP::GenericDataLocation);
+    const QString base_path_icons = data_locations.isEmpty()
+        ? QString()
+        : (data_locations.constFirst() + QLatin1String("/icons/hicolor/128x128/apps/lutris_"));
 
     const QLatin1String STEAM_NAME("steam");
     while (query.next()) {
@@ -229,7 +231,8 @@ Provider& LutrisProvider::run(SearchContext& sctx)
 
         find_banner_for(game, slug, base_path_banners);
         find_coverart_for(game, slug, base_path_coverart);
-        find_icon_for(game, slug, base_path_icons);
+        if (!base_path_icons.isEmpty())
+            find_icon_for(game, slug, base_path_icons);
     }
 
     return *this;

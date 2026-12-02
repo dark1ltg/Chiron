@@ -111,18 +111,25 @@ size_t find_games_for(
         .setShortName(sysentry.shortname)
         .setCommonLaunchCmd(sysentry.launch_cmd);
 
-    // find all (sub-)directories, but ignore 'media'
+    // find all (sub-)directories, but ignore 'media' and anything inside it
     const QStringList dirs = [&sysentry]{
         QStringList result;
 
+        const QString clean_root = QDir::cleanPath(sysentry.path);
+        const QString media_dir = clean_root + QStringLiteral("/media");
+        const QString media_prefix = media_dir + QLatin1Char('/');
+
         constexpr auto subdir_filters = QDir::Dirs | QDir::Readable | QDir::NoDotAndDotDot;
         constexpr auto subdir_flags = QDirIterator::FollowSymlinks | QDirIterator::Subdirectories;
-        QDirIterator dirs_it(sysentry.path, subdir_filters, subdir_flags);
-        while (dirs_it.hasNext())
-            result.append(dirs_it.next());
+        QDirIterator dirs_it(clean_root, subdir_filters, subdir_flags);
+        while (dirs_it.hasNext()) {
+            const QString dir = QDir::cleanPath(dirs_it.next());
+            if (dir == media_dir || dir.startsWith(media_prefix))
+                continue;
+            result.append(dir);
+        }
 
-        result.removeOne(sysentry.path + QStringLiteral("/media"));
-        result.append(sysentry.path);
+        result.append(clean_root);
         return result;
     }();
 

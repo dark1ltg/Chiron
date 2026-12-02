@@ -250,7 +250,12 @@ void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, Ha
 
     // then the numbers
     const int play_count = xml_props[MetaType::PLAYCOUNT].toInt();
-    set_if_present(MetaType::RATING, [&game](const QString& v){ game.setRating(v.toFloat()); });
+    set_if_present(MetaType::RATING, [&game](const QString& v){
+        bool ok = false;
+        const float rating = v.toFloat(&ok);
+        if (ok)
+            game.setRating(rating);
+    });
 
     // the player count can be a range
     const QString players_field = xml_props[MetaType::PLAYERS];

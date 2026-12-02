@@ -616,9 +616,9 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
             return false;
         const QJsonObject obj = doc.object();
         *name_out = obj.value(QLatin1String("name")).toString();
-        *id_out = obj.value(QLatin1String("gameId")).toString();
+        *id_out = obj.value(QLatin1String("gameId")).toVariant().toString();
         if (id_out->isEmpty())
-            *id_out = obj.value(QLatin1String("rootGameId")).toString();
+            *id_out = obj.value(QLatin1String("rootGameId")).toVariant().toString();
         return !name_out->isEmpty() || !id_out->isEmpty();
     };
 

@@ -54,6 +54,8 @@ ProviderManager::ProviderManager(QObject* parent)
 
 ProviderManager::~ProviderManager()
 {
+    m_aborted.store(true);
+    emit abortRequested();
     m_future.waitForFinished();
 
     for (model::Game* game : m_found_games) {
@@ -68,8 +70,10 @@ ProviderManager::~ProviderManager()
 
 void ProviderManager::run(const bool force_refresh)
 {
-    Q_ASSERT(!m_future.isRunning());
+    if (m_future.isRunning())
+        return;
 
+    m_aborted.store(false);
     m_found_games.clear();
     m_found_collections.clear();
 
@@ -88,6 +92,8 @@ void ProviderManager::run(const bool force_refresh)
             Log::info(LOGMSG("Skipping full scan due to game index cache"));
 
             for (const ProviderPtr& provider : providers) {
+                if (m_aborted.load())
+                    return;
                 if (provider->flags() & providers::PROVIDER_FLAG_CACHEABLE)
                     continue;
 
@@ -95,6 +101,9 @@ void ProviderManager::run(const bool force_refresh)
                     .arg(provider->display_name()));
                 provider->run(sctx);
             }
+
+            if (m_aborted.load())
+                return;
 
             QElapsedTimer finalize_timer;
             finalize_timer.start();
@@ -120,6 +129,10 @@ void ProviderManager::run(const bool force_refresh)
         m_current_progress = 0.f;
 
         for (size_t i = 0; i < providers.size(); i++) {
+            if (m_aborted.load()) {
+                sctx.abort_downloads();
+                return;
+            }
             providers::Provider& provider = *providers[i];
             m_current_stage = provider.display_name();
             emit scanProgressChanged(m_current_progress, m_current_stage);
@@ -150,11 +163,23 @@ void ProviderManager::run(const bool force_refresh)
             QEventLoop loop;
             connect(&sctx, &providers::SearchContext::downloadCompleted,
                     &loop, [&loop, &sctx]{ if (!sctx.has_pending_downloads()) loop.quit(); });
-            loop.exec();
+            connect(this, &ProviderManager::abortRequested,
+                    &loop, [&loop, &sctx]{ sctx.abort_downloads(); loop.quit(); },
+                    Qt::QueuedConnection);
+            if (m_aborted.load()) {
+                sctx.abort_downloads();
+                return;
+            }
+            if (sctx.has_pending_downloads())
+                loop.exec();
 
             Log::info(LOGMSG("Waiting for online sources took %1ms").arg(network_timer.elapsed()));
         }
 
+        if (m_aborted.load()) {
+            sctx.abort_downloads();
+            return;
+        }
 
         QElapsedTimer finalize_timer;
         finalize_timer.start();

@@ -47,6 +47,9 @@ Gamelist::Gamelist(QString log_tag)
           QLatin1String("appmanifest_1420170.acf"), // Proton 5.13
           QLatin1String("appmanifest_1580130.acf"), // Proton 6.3
           QLatin1String("appmanifest_1887720.acf"), // Proton 7.0
+          QLatin1String("appmanifest_2348590.acf"), // Proton 8.0
+          QLatin1String("appmanifest_2805730.acf"), // Proton 9.0
+          QLatin1String("appmanifest_3658110.acf"), // Proton 10.0
           QLatin1String("appmanifest_1493710.acf"), // Proton Experimental
           QLatin1String("appmanifest_2180100.acf"), // Proton Hotfix
           QLatin1String("appmanifest_2230260.acf"), // Proton Next

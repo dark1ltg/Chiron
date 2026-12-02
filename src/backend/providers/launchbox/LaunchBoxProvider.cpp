@@ -47,7 +47,7 @@ Provider& LaunchboxProvider::run(providers::SearchContext& sctx)
 {
     const QString lb_dir_path = [this]{
         const auto option_it = options().find(QStringLiteral("installdir"));
-        return (option_it != options().cend())
+        return (option_it != options().cend() && !option_it->second.empty() && !option_it->second.front().isEmpty())
             ? QDir::cleanPath(option_it->second.front()) + QLatin1Char('/')
             : default_installation();
     }();

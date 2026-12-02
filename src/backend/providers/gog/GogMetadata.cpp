@@ -105,6 +105,7 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
         return false;
 
 
+    bool found = false;
     const auto products = json_root[QLatin1String("products")].toArray();
     for (const auto& products_entry : products) {
         const auto product = products_entry.toObject();
@@ -113,6 +114,8 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
         const qint64 id = product[QLatin1String("id")].toVariant().toLongLong(&ok);
         if (!ok || id <= 0 || QString::number(id) != gogid)
             continue;
+
+        found = true;
 
         const QString developer = product[QLatin1String("developer")].toString();
         if (!developer.isEmpty())
@@ -130,7 +133,7 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
         }
     }
 
-    return true;
+    return found;
 }
 } // namespace
 

@@ -29,25 +29,19 @@ AssetType str_to_type(const QString& str)
 {
     static const HashMap<QString, const AssetType> map {
         { QStringLiteral("boxfront"), AssetType::BOX_FRONT },
-        { QStringLiteral("boxFront"), AssetType::BOX_FRONT },
         { QStringLiteral("box_front"), AssetType::BOX_FRONT },
-        { QStringLiteral("boxart2D"), AssetType::BOX_FRONT },
         { QStringLiteral("boxart2d"), AssetType::BOX_FRONT },
 
         { QStringLiteral("boxback"), AssetType::BOX_BACK },
-        { QStringLiteral("boxBack"), AssetType::BOX_BACK },
         { QStringLiteral("box_back"), AssetType::BOX_BACK },
 
         { QStringLiteral("boxspine"), AssetType::BOX_SPINE },
-        { QStringLiteral("boxSpine"), AssetType::BOX_SPINE },
         { QStringLiteral("box_spine"), AssetType::BOX_SPINE },
 
         { QStringLiteral("boxside"), AssetType::BOX_SPINE },
-        { QStringLiteral("boxSide"), AssetType::BOX_SPINE },
         { QStringLiteral("box_side"), AssetType::BOX_SPINE },
 
         { QStringLiteral("boxfull"), AssetType::BOX_FULL },
-        { QStringLiteral("boxFull"), AssetType::BOX_FULL },
         { QStringLiteral("box_full"), AssetType::BOX_FULL },
         { QStringLiteral("box"), AssetType::BOX_FULL },
 
@@ -63,11 +57,9 @@ AssetType str_to_type(const QString& str)
         { QStringLiteral("panel"), AssetType::ARCADE_PANEL },
 
         { QStringLiteral("cabinetleft"), AssetType::ARCADE_CABINET_L },
-        { QStringLiteral("cabinetLeft"), AssetType::ARCADE_CABINET_L },
         { QStringLiteral("cabinet_left"), AssetType::ARCADE_CABINET_L },
 
         { QStringLiteral("cabinetright"), AssetType::ARCADE_CABINET_R },
-        { QStringLiteral("cabinetRight"), AssetType::ARCADE_CABINET_R },
         { QStringLiteral("cabinet_right"), AssetType::ARCADE_CABINET_R },
 
         { QStringLiteral("tile"), AssetType::UI_TILE },
@@ -87,17 +79,18 @@ AssetType str_to_type(const QString& str)
         { QStringLiteral("titlescreen"), AssetType::TITLESCREEN },
     };
 
-    const auto it = map.find(str);
+    const QString lower = str.toLower();
+    const auto it = map.find(lower);
     if (it != map.cend())
         return it->second;
 
     // longest prefix wins, eg. `boxfront2` is BOX_FRONT, not `box` (BOX_FULL)
     int best_len = 0;
     AssetType best_type = AssetType::UNKNOWN;
-    for (const auto& it : map) {
-        if (it.first.size() > best_len && str.startsWith(it.first)) {
-            best_len = it.first.size();
-            best_type = it.second;
+    for (const auto& entry : map) {
+        if (entry.first.size() > best_len && lower.startsWith(entry.first)) {
+            best_len = entry.first.size();
+            best_type = entry.second;
         }
     }
 

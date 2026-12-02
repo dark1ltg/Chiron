@@ -21,14 +21,28 @@
 #include "utils/CommandTokenizer.h"
 
 #include <QDir>
+#include <QFileInfo>
 
 namespace providers {
 namespace playnite {
 
 namespace {
-QString build_launch_cmd(const QString& exec_path, const QString& args)
+QString build_launch_cmd(const QString& exec_cmd, const QString& args)
 {
-    return QStringLiteral("%1 %2").arg(QDir::cleanPath(exec_path), args);
+    return args.isEmpty()
+        ? exec_cmd
+        : QStringLiteral("%1 %2").arg(exec_cmd, args);
+}
+
+bool is_absolute_or_drive_path(const QString& path)
+{
+    if (QFileInfo(path).isAbsolute())
+        return true;
+    // Handle Windows drive paths (e.g. C:\...) even when running tests on POSIX
+    return path.size() >= 3
+        && path[0].isLetter()
+        && path[1] == QLatin1Char(':')
+        && (path[2] == QLatin1Char('/') || path[2] == QLatin1Char('\\'));
 }
 } // namespace
 
@@ -61,10 +75,13 @@ PlayniteGameLaunchInfo PlayniteLaunchHelper::get_game_launch_info(
     QString launch_cmd;
 
     if (launch_type == PlayniteGameLaunchInfo::LaunchType::INSTALLED) {
-        path = QStringLiteral("%1/%2").arg(game_info.install_directory, play_action.path);
+        QString action_path = play_action.path;
+        action_path.replace(QStringLiteral("{InstallDir}"), game_info.install_directory);
+        path = is_absolute_or_drive_path(action_path)
+            ? QDir::cleanPath(action_path)
+            : QDir::cleanPath(QStringLiteral("%1/%2").arg(game_info.install_directory, action_path));
         working_dir = play_action.working_dir;
-        if (working_dir == QLatin1String("{InstallDir}"))
-            working_dir = game_info.install_directory;
+        working_dir.replace(QStringLiteral("{InstallDir}"), game_info.install_directory);
         launch_cmd = build_launch_cmd(utils::escape_command(path), play_action.arguments);
     }
     else if (launch_type == PlayniteGameLaunchInfo::LaunchType::STEAM) {
@@ -81,7 +98,7 @@ PlayniteGameLaunchInfo PlayniteLaunchHelper::get_game_launch_info(
                 QString args = emu_profile.arguments;
                 args.replace(QStringLiteral("\"{ImagePath}\""), QStringLiteral("{file.path}"));
                 args.replace(QStringLiteral("{ImagePath}"), QStringLiteral("{file.path}"));
-                const QString exec_path = emu_profile.executable;
+                const QString exec_path = QDir::cleanPath(emu_profile.executable);
                 path = game_info.game_image_path;
                 working_dir = emu_profile.working_dir;
                 launch_cmd = build_launch_cmd(utils::escape_command(exec_path), args);

@@ -60,13 +60,11 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
         game.genreList().append(root[Lat("category")].toString());
     }
     
-    QDate release = QDate::fromString(root[Lat("release")].toString(),"MMM d, yyyy");
-    if(release.isValid()){
+    QDate release = QDate::fromString(root[Lat("release")].toString(), QStringLiteral("MMM d, yyyy"));
+    if (!release.isValid())
+        release = QDate::fromString(root[Lat("release")].toString(), QStringLiteral("d MMM yyyy"));
+    if (release.isValid())
         game.setReleaseDate(release);
-    } else {
-        release = QDate::fromString(root[Lat("release")].toString(),"d MMM yyyy");
-        game.setReleaseDate(release);
-    }
     
     game.setDescription(root[Lat("description")].toString());
     game.setSummary(game.description().section(QChar('\n'), 0, 0));
@@ -209,7 +207,7 @@ QJsonDocument MetadataHelper::parse_reply(const QByteArray& html_raw) const
     }
 
     const auto rx_rating_match = rx_rating.match(content);
-    if (rx_category_match.hasMatch()){
+    if (rx_rating_match.hasMatch()){
         bool is_double = false;
         const double val = rx_rating_match.captured(1).toDouble(&is_double);
         if (is_double)

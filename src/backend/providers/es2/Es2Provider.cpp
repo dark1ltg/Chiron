@@ -49,7 +49,7 @@ Provider& Es2Provider::run(SearchContext& sctx)
 {
     std::vector<QString> possible_config_dirs = [this]{
         const auto option_it = options().find(QStringLiteral("installdir"));
-        return (option_it != options().cend())
+        return (option_it != options().cend() && !option_it->second.empty() && !option_it->second.front().isEmpty())
             ? std::vector<QString>{ QDir::cleanPath(option_it->second.front()) + QLatin1Char('/') }
             : default_config_paths();
     }();

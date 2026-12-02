@@ -101,7 +101,6 @@ std::vector<std::unique_ptr<providers::Provider>> create_providers()
 
     std::vector<std::unique_ptr<providers::Provider>> out;
         MKENTRY(pegasus::PegasusProvider)
-        MKENTRY(media::MediaProvider)
 #ifdef WITH_COMPAT_STEAM
         MKENTRY(steam::SteamProvider)
 #endif
@@ -128,6 +127,7 @@ std::vector<std::unique_ptr<providers::Provider>> create_providers()
 #endif
 
         // Make sure these come last as they never add new games
+        MKENTRY(media::MediaProvider)
 #ifdef WITH_COMPAT_SKRAPER
         MKENTRY(skraper::SkraperAssetsProvider)
 #endif

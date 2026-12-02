@@ -42,11 +42,23 @@ bool read_datfile_intro(const QString& log_tag, const QString& pretty_path, QXml
 {
     using XmlToken = QXmlStreamReader::TokenType;
 
+    auto next_significant_token = [&xml]() -> XmlToken {
+        while (!xml.atEnd()) {
+            const XmlToken tok = xml.readNext();
+            if (tok == XmlToken::Comment)
+                continue;
+            if (tok == XmlToken::Characters && xml.isWhitespace())
+                continue;
+            return tok;
+        }
+        return XmlToken::EndDocument;
+    };
+
     if (xml.readNext() != XmlToken::StartDocument) {
         Log::warning(log_tag, LOGMSG("`%1` doesn't seem to be a valid XML file, ignored").arg(pretty_path));
         return false;
     }
-    if (xml.readNext() != XmlToken::DTD) {
+    if (next_significant_token() != XmlToken::DTD) {
         Log::warning(log_tag, LOGMSG("`%1` seems to be a valid XML file, but doesn't have a DOCTYPE declaration, ignored").arg(pretty_path));
         return false;
     }
@@ -54,7 +66,7 @@ bool read_datfile_intro(const QString& log_tag, const QString& pretty_path, QXml
         Log::warning(log_tag, LOGMSG("`%1` is not declared as a Logiqx XML file, ignored").arg(pretty_path));
         return false;
     }
-    if (xml.readNext() != XmlToken::StartElement || xml.name() != QLatin1String("datafile")) {
+    if (next_significant_token() != XmlToken::StartElement || xml.name() != QLatin1String("datafile")) {
         Log::warning(log_tag, LOGMSG("`%1` seems to be a Logiqx file, but doesn't start with a `datafile` root element").arg(pretty_path));
         return false;
     }
@@ -134,8 +146,8 @@ void read_datfile_game_entry(
     while (xml.readNextStartElement()) {
         if (xml.name() == QLatin1String("year")) {
             bool success = false;
-            const unsigned short year = xml.readElementText().toUShort(&success);
-            if (success) {
+            const unsigned short year = xml.readElementText().trimmed().toUShort(&success);
+            if (success && year > 0 && QDate(year, 1, 1).isValid()) {
                 release = QDate(year, 1, 1);
             } else {
                 Log::warning(log_tag, LOGMSG("The `year` element in `%1` at line %2 has an invalid value, ignored")
@@ -276,7 +288,7 @@ Provider& LogiqxProvider::run(SearchContext& sctx)
         while (dir_it.hasNext()) {
             const QString path = dir_it.next();
             const QFileInfo finfo = dir_it.fileInfo();
-            if (finfo.suffix() == QLatin1String("dat"))
+            if (finfo.suffix().compare(QLatin1String("dat"), Qt::CaseInsensitive) == 0)
                 read_datfile(display_name(), finfo.dir(), path, sctx);
         }
     }

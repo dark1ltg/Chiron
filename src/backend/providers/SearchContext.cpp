@@ -62,6 +62,28 @@ SearchContext::SearchContext(QStringList game_dirs, QObject* parent)
     , m_pending_downloads(0)
 {}
 
+SearchContext::~SearchContext()
+{
+    abort_downloads();
+    if (!m_finalized) {
+        std::vector<model::Game*> owned_games;
+        for (model::Game* g : m_parentless_games)
+            owned_games.emplace_back(g);
+        for (const auto& pair : m_collection_games) {
+            for (model::Game* g : pair.second)
+                owned_games.emplace_back(g);
+        }
+        for (const auto& pair : m_game_entries)
+            owned_games.emplace_back(pair.first);
+        VEC_REMOVE_DUPLICATES(owned_games);
+        for (model::Game* g : owned_games)
+            delete g;
+
+        for (const auto& pair : m_collections)
+            delete pair.second;
+    }
+}
+
 SearchContext& SearchContext::pegasus_add_game_dir(QString path)
 {
     m_pegasus_game_dirs.append(std::move(path));
@@ -320,6 +342,7 @@ std::pair<std::vector<model::Collection*>, std::vector<model::Game*>> SearchCont
 
     std::sort(collections.begin(), collections.end(), model::sort_collections);
     std::sort(games.begin(), games.end(), model::sort_games);
+    m_finalized = true;
 
     return std::make_pair(std::move(collections), std::move(games));
 }
@@ -334,8 +357,9 @@ SearchContext& SearchContext::enable_network()
         return *this;
     }
 
-    // TODO: C++14
-    m_netman = utils::create_disc_cached_nam(this);
+    // Use a separate cache subdir from the GUI QML engine to avoid cross-thread
+    // QNetworkDiskCache races on the same files.
+    m_netman = utils::create_disc_cached_nam(this, QLatin1String("netcache-scan"));
     return *this;
 }
 
@@ -349,12 +373,25 @@ bool SearchContext::has_pending_downloads() const
     return m_pending_downloads > 0;
 }
 
+void SearchContext::abort_downloads()
+{
+    m_aborted = true;
+    const auto replies = std::move(m_active_replies);
+    m_active_replies.clear();
+    for (const QPointer<QNetworkReply>& reply : replies) {
+        if (reply && !reply->isFinished())
+            reply->abort();
+    }
+}
+
 SearchContext& SearchContext::schedule_download(
     const QUrl& url,
     const std::function<void(QNetworkReply* const)>& on_finish_callback)
 {
     Q_ASSERT(m_netman);
     Q_ASSERT(url.isValid());
+    if (m_aborted)
+        return *this;
 
     m_pending_downloads++;
 
@@ -365,11 +402,13 @@ SearchContext& SearchContext::schedule_download(
 #endif
 
     QNetworkReply* const reply = m_netman->get(request);
+    m_active_replies.emplace_back(reply);
     emit downloadScheduled();
 
     QObject::connect(reply, &QNetworkReply::finished,
         this, [this, reply, on_finish_callback]{
-            on_finish_callback(reply);
+            if (!m_aborted)
+                on_finish_callback(reply);
             reply->deleteLater();
             m_pending_downloads--;
             emit downloadCompleted();

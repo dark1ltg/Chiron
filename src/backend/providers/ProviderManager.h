@@ -19,6 +19,7 @@
 
 #include <QObject>
 #include <QFuture>
+#include <atomic>
 
 namespace model { class Collection; }
 namespace model { class Game; }
@@ -46,12 +47,14 @@ signals:
     void scanStarted();
     void scanProgressChanged(float, QString);
     void scanFinished();
+    void abortRequested();
 
 private slots:
     void onProviderProgressChanged(float);
 
 private:
     QFuture<void> m_future;
+    std::atomic<bool> m_aborted { false };
     float m_progress_step = 1.f;
     float m_current_progress = 0.f;
     QString m_current_stage;

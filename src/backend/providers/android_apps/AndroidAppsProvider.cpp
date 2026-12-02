@@ -46,6 +46,8 @@ HashMap<QString, model::Game*> find_apps_for(model::Collection& collection, prov
     QAndroidJniEnvironment jni_env;
     const auto jni_applist_raw = QAndroidJniObject::callStaticObjectMethod(JNI_CLASS, APPLIST_METHOD, APPLIST_SIGNATURE);
     const auto jni_applist = jni_applist_raw.object<jobjectArray>();
+    if (!jni_applist)
+        return app_game_map;
 
     const jsize app_count = jni_env->GetArrayLength(jni_applist);
     for (jsize i = 0; i < app_count; i++) {
@@ -62,6 +64,7 @@ HashMap<QString, model::Game*> find_apps_for(model::Collection& collection, prov
             game_ptr = sctx.create_game_for(collection);
             sctx.game_add_uri(*game_ptr, game_uri);
         }
+        sctx.game_add_to(*game_ptr, collection);
         app_game_map.emplace(package, game_ptr);
 
         const QString icon_uri = QStringLiteral("image://androidicons/") + package;

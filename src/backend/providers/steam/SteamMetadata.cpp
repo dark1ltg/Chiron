@@ -70,9 +70,11 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
 
     const auto reldate_obj = app_data[QL1("release_date")].toObject();
     if (!reldate_obj.isEmpty()) {
-        const QString date_str = reldate_obj[QL1("date")].toString();
+        const QString date_str = reldate_obj[QL1("date")].toString().trimmed();
 
-        const QDate release_date = QLocale::c().toDate(date_str, QStringLiteral("d MMM, yyyy"));
+        QDate release_date = QLocale::c().toDate(date_str, QStringLiteral("d MMM, yyyy"));
+        if (!release_date.isValid())
+            release_date = QLocale::c().toDate(date_str, QStringLiteral("MMM d, yyyy"));
         if (release_date.isValid())
             game.setReleaseDate(release_date);
     }

@@ -22,6 +22,7 @@
 #include "utils/CommandTokenizer.h"
 
 #include <QDir>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStringBuilder>
 
@@ -66,17 +67,17 @@ void cache_json(const QString& provider_prefix,
     if (json_path.isEmpty())
         return;
 
-    QFile json_file(json_path);
+    QSaveFile json_file(json_path);
     if (!json_file.open(QIODevice::WriteOnly)) {
         Log::warning(provider_prefix,
             LOGMSG("Could not create cache file `%1`").arg(json_path));
         return;
     }
 
-    if (json_file.write(bytes) != bytes.length()) {
+    if (json_file.write(bytes) != bytes.length() || !json_file.commit()) {
         Log::warning(provider_prefix,
             LOGMSG("Writing cache file `%1` failed").arg(json_path));
-        json_file.remove();
+        json_file.cancelWriting();
     }
 }
 
@@ -136,9 +137,9 @@ QString find_steam_call()
 #endif
 
 #ifdef Q_OS_LINUX
-    // Assume the Flatpak version exists if its data directory is present
+    // Assume the Flatpak version exists if its steamapps directory is present
     const QString flatpak_data_dir = steam_flatpak_data_dir();
-    if (QFileInfo::exists(flatpak_data_dir))
+    if (QFileInfo::exists(flatpak_data_dir + QLatin1String("steamapps")))
         return QLatin1String("flatpak run ") % STEAM_FLATPAK_PKG;
 #endif
 

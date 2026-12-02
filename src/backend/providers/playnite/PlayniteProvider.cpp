@@ -26,13 +26,75 @@
 #include "providers/SearchContext.h"
 #include "utils/PathTools.h"
 
-#include <QTextDocument>
+#include <QRegularExpression>
 #include <algorithm>
 
 namespace {
 QString default_installation()
 {
     return paths::homePath() + QStringLiteral("/AppData/Roaming/Playnite/");
+}
+
+QString html_to_plain_text(const QString& html)
+{
+    if (html.isEmpty())
+        return {};
+
+    // Thread-safe HTML-to-plain-text conversion (QTextDocument is a QtGui class
+    // and is not safe to construct on background provider threads).
+    static const QRegularExpression rx_break(
+        QStringLiteral(R"(<(?:br\s*/?|/p|/div|/li|/h[1-6])>)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression rx_tag(QStringLiteral(R"(<[^>]*>)"));
+    static const QRegularExpression rx_entity(QStringLiteral(R"(&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));)"));
+
+    QString out = html;
+    out.replace(rx_break, QStringLiteral("\n"));
+    out.remove(rx_tag);
+
+    QString decoded;
+    decoded.reserve(out.size());
+    int last_pos = 0;
+    auto it = rx_entity.globalMatch(out);
+    while (it.hasNext()) {
+        const auto match = it.next();
+        decoded.append(out.midRef(last_pos, match.capturedStart() - last_pos));
+        last_pos = match.capturedEnd();
+
+        if (!match.capturedRef(1).isEmpty()) {
+            bool ok = false;
+            const uint cp = match.capturedRef(1).toUInt(&ok, 10);
+            if (ok && cp > 0 && cp <= 0x10FFFF)
+                decoded.append(QString::fromUcs4(&cp, 1));
+            else
+                decoded.append(match.capturedRef(0));
+        } else if (!match.capturedRef(2).isEmpty()) {
+            bool ok = false;
+            const uint cp = match.capturedRef(2).toUInt(&ok, 16);
+            if (ok && cp > 0 && cp <= 0x10FFFF)
+                decoded.append(QString::fromUcs4(&cp, 1));
+            else
+                decoded.append(match.capturedRef(0));
+        } else {
+            const QStringRef name = match.capturedRef(3);
+            if (name == QLatin1String("amp"))
+                decoded.append(QLatin1Char('&'));
+            else if (name == QLatin1String("lt"))
+                decoded.append(QLatin1Char('<'));
+            else if (name == QLatin1String("gt"))
+                decoded.append(QLatin1Char('>'));
+            else if (name == QLatin1String("quot"))
+                decoded.append(QLatin1Char('"'));
+            else if (name == QLatin1String("apos"))
+                decoded.append(QLatin1Char('\''));
+            else if (name == QLatin1String("nbsp"))
+                decoded.append(QLatin1Char(' '));
+            else
+                decoded.append(match.capturedRef(0));
+        }
+    }
+    decoded.append(out.midRef(last_pos));
+    return decoded.trimmed();
 }
 } // namespace
 
@@ -68,9 +130,7 @@ void apply_game_fields(
 {
     game.setTitle(game_info.name);
 
-    QTextDocument doc;
-    doc.setHtml(game_info.description);
-    const QString description = doc.toPlainText();
+    const QString description = html_to_plain_text(game_info.description);
 
     if (game.description().isEmpty())
         game.setDescription(description);
@@ -137,7 +197,7 @@ Provider& PlayniteProvider::run(SearchContext& sctx)
 {
     const QString playnite_dir_path = [this] {
         const auto option_it = options().find(QStringLiteral("installdir"));
-        return (option_it != options().cend())
+        return (option_it != options().cend() && !option_it->second.empty() && !option_it->second.front().isEmpty())
             ? QDir::cleanPath(option_it->second.front()) + QLatin1Char('/')
             : default_installation();
     }();

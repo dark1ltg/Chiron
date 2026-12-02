@@ -63,6 +63,10 @@ QString find_steam_datadir()
 #endif // unix
 
     for (const QString& dir_path : possible_dirs) {
+        if (QFileInfo::exists(dir_path + QLatin1String("steamapps")))
+            return dir_path;
+    }
+    for (const QString& dir_path : possible_dirs) {
         if (QFileInfo::exists(dir_path))
             return dir_path;
     }
@@ -95,7 +99,9 @@ void find_installdirs_in_vdf(
         for (const QRegularExpression& entry_regex : entry_regexes) {
             const auto match = entry_regex.match(line);
             if (match.hasMatch()) {
-                QString path = match.captured(1) % QLatin1String("/steamapps/");
+                QString base_path = match.captured(1);
+                base_path.replace(QLatin1String("\\\\"), QLatin1String("/"));
+                QString path = QDir::cleanPath(base_path) % QLatin1String("/steamapps/");
                 installdirs.emplace_back(std::move(path));
                 break;
             }
@@ -210,7 +216,7 @@ Provider& SteamProvider::run(SearchContext& sctx)
             std::make_move_iterator(local_games.begin()),
             std::make_move_iterator(local_games.end()));
 
-        progress += progress_step;
+        progress = qMin(1.f, progress + progress_step);
         emit progressChanged(progress);
     }
 

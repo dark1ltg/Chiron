@@ -104,7 +104,7 @@ Provider& PegasusProvider::run(SearchContext& sctx)
             std::make_move_iterator(filters.begin()),
             std::make_move_iterator(filters.end()));
 
-        progress += progress_step;
+        progress = qMin(1.f, progress + progress_step);
         emit progressChanged(progress);
     }
 

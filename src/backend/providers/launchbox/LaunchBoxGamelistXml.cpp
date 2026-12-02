@@ -67,7 +67,8 @@ void apply_game_fields(
     const HashMap<GameField, QString>& fields,
     model::Game& game,
     const HashMap<QString, Emulator>& emulators,
-    const QString& steam_call)
+    const QString& steam_call,
+    const QDir& lb_root)
 {
     QString emu_id;
     QString emu_params;
@@ -147,7 +148,7 @@ void apply_game_fields(
             game.setLaunchCmd(steam_call % QChar(' ') % path);
         } else {
             game.setLaunchCmd(QStringLiteral("{file.path}"));
-            game.setLaunchWorkdir(::clean_abs_dir(QFileInfo(path)));
+            game.setLaunchWorkdir(::clean_abs_dir(QFileInfo(lb_root, path)));
         }
         return;
     }
@@ -441,7 +442,7 @@ std::vector<model::Game*> GamelistXml::find_games_for(
             }
 
             Q_ASSERT(game_ptr);
-            apply_game_fields(fields, *game_ptr, emulators, steam_call);
+            apply_game_fields(fields, *game_ptr, emulators, steam_call, m_lb_root);
             gameid_map.emplace(fields.at(GameField::ID), game_ptr);
             sctx.game_add_to(*game_ptr, collection);
             continue;

@@ -25,10 +25,11 @@
 #include "utils/StdHelpers.h"
 
 #include <QDirIterator>
+#include <unordered_set>
 
 
 namespace {
-// Find all dirs and subdirectories, but ignore 'media'
+// Find all direct subdirectories, excluding media directories
 std::vector<QString> all_valid_direct_subdirs(const QString& filter_dir)
 {
     Q_ASSERT(!filter_dir.isEmpty());
@@ -39,13 +40,28 @@ std::vector<QString> all_valid_direct_subdirs(const QString& filter_dir)
     std::vector<QString> result;
 
     QDirIterator dirs_it(filter_dir, subdir_filters, subdir_flags);
-    while (dirs_it.hasNext())
-        result.emplace_back(dirs_it.next());
-
-    const QString media_dir = filter_dir + QStringLiteral("/media");
-    VEC_REMOVE_VALUE(result, media_dir);
+    while (dirs_it.hasNext()) {
+        const QString subdir = dirs_it.next();
+        const QString name = dirs_it.fileName();
+        if (name == QLatin1String("media") || name == QLatin1String(".media"))
+            continue;
+        result.emplace_back(subdir);
+    }
 
     return result;
+}
+
+void deduplicate_preserve_order(std::vector<QString>& vec)
+{
+    std::unordered_set<QString> seen;
+    seen.reserve(vec.size());
+    std::vector<QString> unique;
+    unique.reserve(vec.size());
+    for (QString& item : vec) {
+        if (seen.emplace(item).second)
+            unique.emplace_back(std::move(item));
+    }
+    vec = std::move(unique);
 }
 
 std::vector<QString> resolve_filelist(const std::vector<QString>& relpaths, const std::vector<QString>& dirs)
@@ -127,7 +143,7 @@ void apply_filter(FileFilter& filter, SearchContext& sctx)
     Q_ASSERT(!filter.directories.empty());
     const QDir base_dir(filter.directories.front());
 
-    VEC_REMOVE_DUPLICATES(filter.directories);
+    deduplicate_preserve_order(filter.directories);
     VEC_REMOVE_DUPLICATES(filter.include.extensions);
     VEC_REMOVE_DUPLICATES(filter.include.files);
     VEC_REMOVE_DUPLICATES(filter.exclude.extensions);
@@ -192,6 +208,10 @@ void apply_filter(FileFilter& filter, SearchContext& sctx)
         // directly contained directories, except media
         const std::vector<QString> dirs_to_check = all_valid_direct_subdirs(filter_dir);
         for (const QString& subdir : dirs_to_check) {
+            const QFileInfo subdir_finfo(subdir);
+            if (file_passes_filter(subdir_finfo, filter, exclude_files))
+                accept_filtered_file(::clean_abs_path(subdir_finfo), collection, sctx);
+
             QDirIterator subdir_it(subdir, entry_filters_all, entry_flags);
             while (subdir_it.hasNext()) {
                 subdir_it.next();
