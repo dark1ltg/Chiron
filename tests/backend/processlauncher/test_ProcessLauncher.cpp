@@ -59,6 +59,7 @@ private slots:
     void heroic_process_matching();
     void heroic_fatal_error_detection();
     void heroic_closes_lingering_singleton_instance();
+    void heroic_keeps_unrelated_profile_running();
     void heroic_closes_post_exit_singleton_instance();
     void heroic_aborts_stuck_headless_on_fatal_error();
 #endif
@@ -299,6 +300,46 @@ void test_ProcessLauncher::heroic_closes_lingering_singleton_instance()
     QCOMPARE(spy_finished.count(), 1);
 
     QVERIFY(lingering_heroic.state() == QProcess::NotRunning || lingering_heroic.waitForFinished(1000));
+}
+
+void test_ProcessLauncher::heroic_keeps_unrelated_profile_running()
+{
+    QTemporaryDir target_dir;
+    QTemporaryDir unrelated_dir;
+    QVERIFY(target_dir.isValid());
+    QVERIFY(unrelated_dir.isValid());
+
+    QProcess unrelated_heroic;
+    unrelated_heroic.start(QStringLiteral("/bin/sh"), {
+        QStringLiteral("-c"),
+        QStringLiteral("trap 'exit 0' TERM; while true; do sleep 0.1; done"),
+        QStringLiteral("heroic"),
+        QStringLiteral("--user-data-dir=%1").arg(unrelated_dir.path()),
+    });
+    QVERIFY(unrelated_heroic.waitForStarted(3000));
+    const qint64 unrelated_pid = unrelated_heroic.processId();
+    QVERIFY(unrelated_pid > 1);
+
+    const QString unrelated_lock = QDir(unrelated_dir.path()).filePath(QStringLiteral("SingletonLock"));
+    const QByteArray lock_target = QStringLiteral("%1-%2").arg(QSysInfo::machineHostName()).arg(unrelated_pid).toLocal8Bit();
+    QCOMPARE(::symlink(lock_target.constData(), QFile::encodeName(unrelated_lock).constData()), 0);
+
+    model::Game game(QStringLiteral("HeroicIsolatedProfileTest"));
+    game.setLaunchCmd(QStringLiteral("/bin/true --user-data-dir=%1 --no-gui heroic://launch/gog/123?gui=false")
+                          .arg(target_dir.path()));
+    model::GameFile gamefile(QStringLiteral("/tmp/heroic-isolated-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+
+    // Unrelated Heroic instance using a different user-data-dir must still be running.
+    QCOMPARE(unrelated_heroic.state(), QProcess::Running);
+
+    unrelated_heroic.terminate();
+    QVERIFY(unrelated_heroic.waitForFinished(2000));
 }
 
 void test_ProcessLauncher::heroic_closes_post_exit_singleton_instance()

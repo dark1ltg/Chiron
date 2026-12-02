@@ -20,9 +20,54 @@
 #include "Log.h"
 
 #include <QProcess>
+#include <QProcessEnvironment>
 
 
 namespace {
+
+QProcessEnvironment sanitized_system_environment()
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const bool inside_appimage = env.contains(QStringLiteral("APPIMAGE"))
+        || env.contains(QStringLiteral("APPDIR"));
+
+    const QStringList drop {
+        QStringLiteral("QT_PLUGIN_PATH"),
+        QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
+        QStringLiteral("QML2_IMPORT_PATH"),
+        QStringLiteral("QT_QPA_PLATFORMTHEME"),
+        QStringLiteral("APPDIR"),
+        QStringLiteral("APPIMAGE"),
+        QStringLiteral("ARGV0"),
+        QStringLiteral("PYTHONHOME"),
+        QStringLiteral("PYTHONPATH"),
+        QStringLiteral("PERLLIB"),
+    };
+    for (const QString& key : drop)
+        env.remove(key);
+
+    if (inside_appimage) {
+        env.remove(QStringLiteral("LD_LIBRARY_PATH"));
+        env.remove(QStringLiteral("LD_PRELOAD"));
+    }
+    return env;
+}
+
+bool start_detached_system_command(const QString& program, const QStringList& args)
+{
+    QProcess process;
+    process.setProcessEnvironment(sanitized_system_environment());
+#if defined(PEGASUS_INSIDE_FLATPAK)
+    QStringList full_args { QStringLiteral("--host"), program };
+    full_args.append(args);
+    process.setProgram(QStringLiteral("flatpak-spawn"));
+    process.setArguments(full_args);
+#else
+    process.setProgram(program);
+    process.setArguments(args);
+#endif
+    return process.startDetached();
+}
 
 bool dbus_call(const char* const service, const char* const path, const char* const message,
                const char* const message_arg = nullptr)
@@ -47,6 +92,7 @@ bool dbus_call(const char* const service, const char* const path, const char* co
         args << QLatin1String(message_arg);
 
     QProcess process;
+    process.setProcessEnvironment(sanitized_system_environment());
     process.start(program, args, QProcess::ReadOnly);
 
     const bool finished = process.waitForFinished(5000);
@@ -115,7 +161,8 @@ void reboot()
         return;
     if (reboot_by_consolekit())
         return;
-    QProcess::startDetached(QLatin1String("reboot"), QStringList());
+    if (!start_detached_system_command(QStringLiteral("systemctl"), { QStringLiteral("reboot") }))
+        start_detached_system_command(QStringLiteral("reboot"), {});
 }
 
 void shutdown()
@@ -124,7 +171,8 @@ void shutdown()
         return;
     if (shutdown_by_consolekit())
         return;
-    QProcess::startDetached(QLatin1String("poweroff"), QStringList());
+    if (!start_detached_system_command(QStringLiteral("systemctl"), { QStringLiteral("poweroff") }))
+        start_detached_system_command(QStringLiteral("poweroff"), {});
 }
 
 void suspend()
@@ -133,7 +181,8 @@ void suspend()
         return;
     if (suspend_by_consolekit())
         return;
-    QProcess::startDetached(QLatin1String("suspend"), QStringList());
+    if (!start_detached_system_command(QStringLiteral("systemctl"), { QStringLiteral("suspend") }))
+        Log::warning(LOGMSG("Failed to suspend the system via D-Bus or `systemctl suspend`."));
 }
 } // namespace power
 } // namespace platform

@@ -149,11 +149,14 @@ QString pretty_android_exception(const QString& error)
 QProcessEnvironment sanitized_child_environment(const QString& command, const QStringList& args)
 {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString appdir = env.value(QStringLiteral("APPDIR"));
+    const bool inside_appimage = env.contains(QStringLiteral("APPIMAGE")) || !appdir.isEmpty();
+
     const QStringList drop {
-        QStringLiteral("LD_LIBRARY_PATH"),
-        QStringLiteral("LD_PRELOAD"),
         QStringLiteral("QT_PLUGIN_PATH"),
         QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
+        QStringLiteral("QML2_IMPORT_PATH"),
+        QStringLiteral("QT_QPA_PLATFORMTHEME"),
         QStringLiteral("APPDIR"),
         QStringLiteral("APPIMAGE"),
         QStringLiteral("ARGV0"),
@@ -164,8 +167,43 @@ QProcessEnvironment sanitized_child_environment(const QString& command, const QS
     for (const QString& key : drop)
         env.remove(key);
 
-    if (command.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive)
-        || args.join(QChar(' ')).contains(QLatin1String(".AppImage"), Qt::CaseInsensitive)) {
+    if (inside_appimage) {
+        env.remove(QStringLiteral("LD_LIBRARY_PATH"));
+
+        // Strip AppDir-injected entries from LD_PRELOAD while preserving user preloads (e.g. MangoHud/GameMode).
+        if (!appdir.isEmpty() && env.contains(QStringLiteral("LD_PRELOAD"))) {
+            const QString clean_appdir = QDir::cleanPath(appdir);
+            const QStringList entries = env.value(QStringLiteral("LD_PRELOAD")).split(QRegularExpression(QStringLiteral("[:\\s]+")), Qt::SkipEmptyParts);
+            QStringList kept;
+            for (const QString& entry : entries) {
+                const QString clean_entry = QDir::cleanPath(entry);
+                if (clean_entry != clean_appdir && !clean_entry.startsWith(clean_appdir + QChar('/')))
+                    kept.append(entry);
+            }
+            if (kept.isEmpty())
+                env.remove(QStringLiteral("LD_PRELOAD"));
+            else
+                env.insert(QStringLiteral("LD_PRELOAD"), kept.join(QChar(':')));
+        }
+    }
+
+    auto looks_like_appimage = [](const QString& path_token) {
+        if (path_token.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive))
+            return true;
+        if (path_token.contains(QLatin1Char('/'))) {
+            const QString canonical = QFileInfo(path_token).canonicalFilePath();
+            if (!canonical.isEmpty() && canonical.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive))
+                return true;
+        }
+        return false;
+    };
+
+    const bool child_is_appimage = looks_like_appimage(command)
+        || std::any_of(args.cbegin(), args.cend(), looks_like_appimage);
+    // Setting APPIMAGE_EXTRACT_AND_RUN=1 when launching from inside an AppImage
+    // is harmless for non-AppImage binaries and prevents FUSE failures even for
+    // symlinked or renamed nested AppImages.
+    if (inside_appimage || child_is_appimage) {
         env.insert(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN"), QStringLiteral("1"));
     }
     return env;
@@ -180,9 +218,20 @@ QStringList heroic_lock_dirs(const helpers::HeroicLaunchInfo& info)
         const QString clean = QDir::cleanPath(raw_path);
         if (!dirs.contains(clean))
             dirs.append(clean);
+        const QFileInfo fi(clean);
+        if (fi.exists()) {
+            const QString canonical = fi.canonicalFilePath();
+            if (!canonical.isEmpty() && !dirs.contains(canonical))
+                dirs.append(canonical);
+        }
     };
 
-    add_unique(info.user_data_dir);
+    // When a specific --user-data-dir is targeted, only close the instance holding
+    // that directory's SingletonLock so unrelated Heroic/Dark1HGL profiles are left untouched.
+    if (!info.user_data_dir.isEmpty()) {
+        add_unique(info.user_data_dir);
+        return dirs;
+    }
 
     const QStringList cfg_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
     const QStringList subdirs {
@@ -337,6 +386,8 @@ void kill_verified_heroic_children(qint64 parent_pid)
 
 void pump_ui_sleep(int step_ms)
 {
+    if (QCoreApplication::instance())
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, step_ms);
     QThread::msleep(step_ms);
 }
 

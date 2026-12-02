@@ -40,6 +40,7 @@
 namespace {
     int m_tty = -1;
     int m_old_kbd_mode = 0;
+    bool m_kbd_disabled = false;
 }
 
 void TerminalKbd::on_startup()
@@ -53,6 +54,7 @@ void TerminalKbd::on_startup()
         return;
     }
     m_tty = 0;
+    m_kbd_disabled = false;
 }
 
 void TerminalKbd::enable()
@@ -62,16 +64,18 @@ void TerminalKbd::enable()
 
     ::ioctl(m_tty, KDSKBMUTE, 0);
     ::ioctl(m_tty, KDSKBMODE, m_old_kbd_mode);
+    m_kbd_disabled = false;
 }
 
 void TerminalKbd::disable()
 {
-    if (m_tty == -1)
+    if (m_tty == -1 || m_kbd_disabled)
         return;
 
     ::ioctl(m_tty, KDGKBMODE, &m_old_kbd_mode);
     ::ioctl(m_tty, KDSKBMUTE, 1);
     ::ioctl(m_tty, KDSKBMODE, KBD_OFF_MODE);
+    m_kbd_disabled = true;
 }
 
 #else

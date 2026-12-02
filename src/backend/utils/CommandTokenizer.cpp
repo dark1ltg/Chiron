@@ -19,6 +19,7 @@
 
 #include <QRegularExpression>
 #include <QStringBuilder>
+#include <algorithm>
 #include <functional>
 
 
@@ -87,7 +88,10 @@ QString escape_command(const QString& str)
     constexpr QChar SINGLE_QUOTE = '\'';
     constexpr QChar DOUBLE_QUOTE = '"';
 
-    if (!str.contains(QChar(' ')))
+    const bool has_whitespace = std::any_of(str.cbegin(), str.cend(), [](const QChar c) {
+        return c.isSpace();
+    });
+    if (!has_whitespace)
         return str;
 
     if (!str.contains(SINGLE_QUOTE))
