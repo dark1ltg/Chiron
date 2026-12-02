@@ -85,8 +85,17 @@ bool invalid_entry(const GogEntry& entry)
 constexpr QLatin1String HEROIC_FLATPAK_PKG("com.heroicgameslauncher.hgl");
 
 struct HeroicLaunchers {
-    QString native_prefix;   // escaped path/command for native or AppImage helper
-    QString flatpak_prefix;  // "flatpak run com.heroicgameslauncher.hgl" or empty
+    QString explicit_prefix;  // providers.gog.launch_helper override
+    QString dark1hgl_prefix;  // Dark1HGL AppImage / binary / desktop entry
+    QString stock_prefix;     // Stock native Heroic AppImage / binary / desktop entry
+    QString flatpak_prefix;   // "flatpak run com.heroicgameslauncher.hgl" or empty
+
+    bool empty() const {
+        return explicit_prefix.isEmpty()
+            && dark1hgl_prefix.isEmpty()
+            && stock_prefix.isEmpty()
+            && flatpak_prefix.isEmpty();
+    }
 };
 
 QString normalize_install_path(QString path)
@@ -133,6 +142,7 @@ QStringList appimage_search_roots()
     QStringList roots {
         paths::homePath() + QStringLiteral("/Applications"),
         paths::homePath() + QStringLiteral("/AppImages"),
+        paths::homePath() + QStringLiteral("/Games"),
         paths::homePath() + QStringLiteral("/bin"),
         paths::homePath() + QStringLiteral("/.local/bin"),
         QStringLiteral("/opt"),
@@ -212,47 +222,72 @@ QString resolve_helper_path(const QString& candidate)
     return QStandardPaths::findExecutable(candidate);
 }
 
-QString find_heroic_appimage()
-{
-    QString best;
-    int best_score = 0;
+struct DiscoveredHelpers {
+    QString dark1hgl;
+    int dark1hgl_score = 0;
+    QString stock;
+    int stock_score = 0;
 
-    for (const QString& root : appimage_search_roots()) {
-        QDir dir(root);
-        if (!dir.exists())
-            continue;
-
-        const QStringList files = dir.entryList(QStringList { QStringLiteral("*.AppImage") },
-                                                QDir::Files | QDir::Readable);
-        for (const QString& file : files) {
-            if (!name_looks_like_heroic(file))
-                continue;
-            const QString path = dir.absoluteFilePath(file);
-            if (!QFileInfo(path).isExecutable())
-                continue;
-            const int score = score_heroic_candidate(path);
-            if (score > best_score) {
-                best_score = score;
-                best = path;
+    void consider(const QString& path, const bool is_dark1hgl, const int score)
+    {
+        if (path.isEmpty() || score <= 0)
+            return;
+        if (is_dark1hgl) {
+            if (score > dark1hgl_score) {
+                dark1hgl_score = score;
+                dark1hgl = path;
             }
+        } else if (score > stock_score) {
+            stock_score = score;
+            stock = path;
         }
     }
-    return best;
+};
+
+void scan_dir_for_appimages(const QString& dir_path, const int max_depth, DiscoveredHelpers& out)
+{
+    QDir dir(dir_path);
+    if (!dir.exists())
+        return;
+
+    // Filter manually rather than "*.AppImage" because QDir::entryList is case-sensitive on Linux.
+    const QFileInfoList entries = dir.entryInfoList(
+        QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable);
+    for (const QFileInfo& fi : entries) {
+        if (fi.isFile()) {
+            const QString file = fi.fileName();
+            if (!is_appimage_path(file) || !name_looks_like_heroic(file))
+                continue;
+            if (!fi.isExecutable())
+                continue;
+            const QString path = fi.absoluteFilePath();
+            out.consider(path, name_looks_like_dark1hgl(file), score_heroic_candidate(path));
+        } else if (max_depth > 0 && fi.isDir() && !fi.isSymLink()) {
+            const QString name = fi.fileName();
+            if (name.startsWith(QLatin1Char('.')))
+                continue;
+            scan_dir_for_appimages(fi.absoluteFilePath(), max_depth - 1, out);
+        }
+    }
 }
 
-QString find_heroic_desktop_exec()
+void find_heroic_appimages(DiscoveredHelpers& out)
 {
-    QString best;
-    int best_score = 0;
+    for (const QString& root : appimage_search_roots())
+        scan_dir_for_appimages(root, 2, out);
 
+    // Also check top-level ~/ without recursing into the entire home directory.
+    scan_dir_for_appimages(paths::homePath(), 0, out);
+}
+
+void find_heroic_desktop_execs(DiscoveredHelpers& out)
+{
     const QStringList desktop_dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
     for (const QString& dir_path : desktop_dirs) {
         QDirIterator it(dir_path, QStringList { QStringLiteral("*.desktop") }, QDir::Files);
         while (it.hasNext()) {
             const QString path = it.next();
             const QString base = it.fileName().toLower();
-            if (!name_looks_like_heroic(base))
-                continue;
 
             QFile file(path);
             if (!file.open(QFile::ReadOnly | QFile::Text))
@@ -261,45 +296,79 @@ QString find_heroic_desktop_exec()
             QTextStream stream(&file);
             stream.setCodec("UTF-8");
             QString line;
+            QString desktop_name;
+            QString exec_line;
+            bool in_desktop_entry = false;
             while (stream.readLineInto(&line)) {
-                if (!line.startsWith(QLatin1String("Exec=")))
-                    continue;
-                QString exec = line.mid(5).trimmed();
-                exec.replace(QRegularExpression(QStringLiteral("%[fFuUdDnNickvm]")), QString());
-                const QStringList parts = ::utils::tokenize_command(exec);
-
-                QString chosen;
-                for (const QString& part : parts) {
-                    if (part.startsWith(QLatin1Char('-')))
-                        continue;
-                    if (is_wrapper_token(part))
-                        continue;
-                    if (!name_looks_like_heroic(part) && !name_looks_like_heroic(QFileInfo(part).fileName()))
-                        continue;
-                    const QString resolved = resolve_helper_path(part);
-                    if (!resolved.isEmpty()) {
-                        chosen = resolved;
+                const QString trimmed = line.trimmed();
+                if (trimmed.startsWith(QLatin1Char('['))) {
+                    if (trimmed == QLatin1String("[Desktop Entry]")) {
+                        in_desktop_entry = true;
+                    } else if (in_desktop_entry) {
                         break;
                     }
+                    continue;
                 }
-                if (chosen.isEmpty())
-                    break;
-
-                const int score = score_heroic_candidate(chosen) + score_heroic_candidate(base);
-                if (score > best_score) {
-                    best_score = score;
-                    best = chosen;
-                }
-                break;
+                if (!in_desktop_entry)
+                    continue;
+                if (desktop_name.isEmpty() && trimmed.startsWith(QLatin1String("Name=")))
+                    desktop_name = trimmed.mid(5).trimmed();
+                else if (exec_line.isEmpty() && trimmed.startsWith(QLatin1String("Exec=")))
+                    exec_line = trimmed.mid(5).trimmed();
             }
+
+            if (exec_line.isEmpty())
+                continue;
+            const bool desktop_matches_heroic = name_looks_like_heroic(base)
+                || name_looks_like_heroic(desktop_name);
+            if (!desktop_matches_heroic && !name_looks_like_heroic(exec_line))
+                continue;
+
+            exec_line.replace(QRegularExpression(QStringLiteral("%[fFuUdDnNickvm]")), QString());
+            const QStringList parts = ::utils::tokenize_command(exec_line);
+
+            QString chosen;
+            for (const QString& part : parts) {
+                if (part.startsWith(QLatin1Char('-')))
+                    continue;
+                if (is_wrapper_token(part))
+                    continue;
+                if (part.contains(QLatin1Char('=')) && !part.startsWith(QLatin1Char('/')))
+                    continue;
+                const bool part_matches = name_looks_like_heroic(part)
+                    || name_looks_like_heroic(QFileInfo(part).fileName())
+                    || (desktop_matches_heroic && is_appimage_path(part));
+                if (!part_matches)
+                    continue;
+                const QString resolved = resolve_helper_path(part);
+                if (!resolved.isEmpty()) {
+                    chosen = resolved;
+                    break;
+                }
+            }
+            if (chosen.isEmpty())
+                continue;
+
+            const bool is_dark1hgl = name_looks_like_dark1hgl(chosen)
+                || name_looks_like_dark1hgl(base)
+                || name_looks_like_dark1hgl(desktop_name);
+            const int score = score_heroic_candidate(chosen)
+                + score_heroic_candidate(base)
+                + score_heroic_candidate(desktop_name);
+            out.consider(chosen, is_dark1hgl, score);
         }
     }
-    return best;
 }
 
 bool is_flatpak_heroic_root(const QString& root)
 {
     return root.contains(QLatin1String("/.var/app/") + HEROIC_FLATPAK_PKG);
+}
+
+bool is_dark1hgl_config_root(const QString& root)
+{
+    const QString leaf = QFileInfo(root).fileName().toLower();
+    return leaf == QLatin1String("dark1hgl") || leaf == QLatin1String("dark1-hgl");
 }
 
 HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString>>& options, const QString& log_tag)
@@ -311,7 +380,7 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
         const QString raw = helper_it->second.front();
         const QString resolved = resolve_helper_path(raw);
         if (!resolved.isEmpty()) {
-            out.native_prefix = ::utils::escape_command(resolved);
+            out.explicit_prefix = ::utils::escape_command(resolved);
             Log::info(log_tag, LOGMSG("Using providers.gog.launch_helper: `%1`").arg(resolved));
         } else {
             Log::warning(log_tag, LOGMSG(
@@ -320,18 +389,14 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
         }
     }
 
-    // Prefer a Dark1HGL / Heroic-*-gog.* AppImage over system-packaged Heroic so
-    // Chiron launches through the same binary (and config) the user actually uses.
-    if (out.native_prefix.isEmpty()) {
-        const QString appimage = find_heroic_appimage();
-        if (!appimage.isEmpty()) {
-            out.native_prefix = ::utils::escape_command(appimage);
-            Log::info(log_tag, LOGMSG("Using Dark1HGL/Heroic AppImage: `%1`").arg(appimage));
-        }
-    }
+    DiscoveredHelpers discovered;
+    find_heroic_appimages(discovered);
+    find_heroic_desktop_execs(discovered);
 
-    if (out.native_prefix.isEmpty()) {
-        // PATH: Dark1HGL names only at this stage — avoid grabbing stock `heroic` early.
+    if (!discovered.dark1hgl.isEmpty()) {
+        out.dark1hgl_prefix = ::utils::escape_command(discovered.dark1hgl);
+        Log::info(log_tag, LOGMSG("Found Dark1HGL helper: `%1`").arg(discovered.dark1hgl));
+    } else {
         const QStringList candidates {
             QStringLiteral("dark1hgl"),
             QStringLiteral("Dark1HGL"),
@@ -340,29 +405,22 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
             const QString found = QStandardPaths::findExecutable(name);
             if (found.isEmpty())
                 continue;
-            out.native_prefix = ::utils::escape_command(found);
-            Log::info(log_tag, LOGMSG("Using Dark1HGL from PATH: `%1`").arg(found));
+            out.dark1hgl_prefix = ::utils::escape_command(found);
+            Log::info(log_tag, LOGMSG("Found Dark1HGL in PATH: `%1`").arg(found));
             break;
         }
     }
 
-    if (out.native_prefix.isEmpty()) {
-        const QString desktop_exec = find_heroic_desktop_exec();
-        if (!desktop_exec.isEmpty()) {
-            out.native_prefix = ::utils::escape_command(desktop_exec);
-            Log::info(log_tag, LOGMSG("Using Heroic/Dark1HGL from desktop entry: `%1`").arg(desktop_exec));
-        }
-    }
-
-    if (out.native_prefix.isEmpty()) {
-        // Last resort: stock system Heroic package.
+    if (!discovered.stock.isEmpty()) {
+        out.stock_prefix = ::utils::escape_command(discovered.stock);
+        Log::info(log_tag, LOGMSG("Found Heroic helper: `%1`").arg(discovered.stock));
+    } else {
         for (const QString& name : { QStringLiteral("heroic"), QStringLiteral("Heroic") }) {
             const QString found = QStandardPaths::findExecutable(name);
             if (found.isEmpty())
                 continue;
-            out.native_prefix = ::utils::escape_command(found);
-            Log::info(log_tag, LOGMSG(
-                "No Dark1HGL AppImage found; falling back to system Heroic: `%1`").arg(found));
+            out.stock_prefix = ::utils::escape_command(found);
+            Log::info(log_tag, LOGMSG("Found system Heroic in PATH: `%1`").arg(found));
             break;
         }
     }
@@ -375,9 +433,9 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
     if (QFileInfo::exists(flatpak_cfg) && !flatpak_bin.isEmpty())
         out.flatpak_prefix = QLatin1String("flatpak run ") % HEROIC_FLATPAK_PKG;
 
-    if (out.native_prefix.isEmpty() && out.flatpak_prefix.isEmpty()) {
+    if (out.empty()) {
         Log::warning(log_tag, LOGMSG(
-            "Dark1HGL/Heroic AppImage not found in ~/Applications, ~/AppImages, ~/Downloads, "
+            "Dark1HGL/Heroic AppImage not found in ~/, ~/Applications, ~/AppImages, ~/Games, ~/Downloads, "
             "~/Desktop, ~/.local/bin, ~/bin, or /opt (look for Heroic-*-gog.*.AppImage). "
             "Set providers.gog.launch_helper to your Dark1HGL AppImage path. "
             "Skipping Heroic GOG import."));
@@ -386,16 +444,40 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
     return out;
 }
 
-QString launch_prefix_for_root(const HeroicLaunchers& launchers, const QString& root)
+QString launch_prefix_for_root(
+    const HeroicLaunchers& launchers,
+    const QString& root,
+    const bool dark1hgl_root_has_games,
+    const QString& log_tag)
 {
-    if (is_flatpak_heroic_root(root)) {
-        if (!launchers.flatpak_prefix.isEmpty())
-            return launchers.flatpak_prefix;
-        return launchers.native_prefix;
+    // Never cross-launch Flatpak's installed.json with a native binary or vice versa.
+    if (is_flatpak_heroic_root(root))
+        return launchers.flatpak_prefix;
+
+    if (!launchers.explicit_prefix.isEmpty())
+        return launchers.explicit_prefix;
+
+    if (is_dark1hgl_config_root(root)) {
+        if (!launchers.dark1hgl_prefix.isEmpty())
+            return launchers.dark1hgl_prefix;
+        Log::warning(log_tag, LOGMSG(
+            "Found Dark1HGL GOG installs under `%1` but no Dark1HGL binary/AppImage was detected; "
+            "refusing to launch them with stock Heroic (which would report them as not installed). "
+            "Set providers.gog.launch_helper to your Dark1HGL AppImage path.").arg(root));
+        return {};
     }
-    if (!launchers.native_prefix.isEmpty())
-        return launchers.native_prefix;
-    return launchers.flatpak_prefix;
+
+    // ~/.config/heroic or ~/.config/Heroic:
+    // If Dark1HGL already owns its own ~/.config/dark1hgl library AND stock Heroic is installed,
+    // use stock Heroic for ~/.config/heroic-only entries. Otherwise prefer Dark1HGL (pinned to
+    // this exact config root via --user-data-dir so Dark1HGL reads this installed.json).
+    if (!launchers.dark1hgl_prefix.isEmpty()) {
+        if (dark1hgl_root_has_games && !launchers.stock_prefix.isEmpty())
+            return launchers.stock_prefix;
+        return launchers.dark1hgl_prefix;
+    }
+
+    return launchers.stock_prefix;
 }
 
 QStringList heroic_config_roots()
@@ -408,8 +490,10 @@ QStringList heroic_config_roots()
         roots << (root + QStringLiteral("/Dark1HGL"));
         roots << (root + QStringLiteral("/dark1hgl"));
     }
-    for (const QString& root : config_roots)
+    for (const QString& root : config_roots) {
+        roots << (root + QStringLiteral("/Heroic"));
         roots << (root + QStringLiteral("/heroic"));
+    }
 
     roots << (paths::homePath()
         % QLatin1String("/.var/app/")
@@ -514,7 +598,10 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
     return fallback_name;
 }
 
-QString build_heroic_launch_cmd(const QString& launch_prefix, const QString& app_name)
+QString build_heroic_launch_cmd(
+    const QString& launch_prefix,
+    const QString& config_root,
+    const QString& app_name)
 {
     const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(app_name));
     // gui=false is honored by Heroic/Dark1HGL protocol handling even when a
@@ -526,12 +613,37 @@ QString build_heroic_launch_cmd(const QString& launch_prefix, const QString& app
     // Nested AppImage→AppImage launches (Chiron AppImage starting Dark1HGL
     // AppImage) often fail FUSE mounts; extract-and-run avoids a silent no-op.
     const bool helper_is_appimage = launch_prefix.contains(QLatin1String(".AppImage"), Qt::CaseInsensitive);
-    const QString flags = helper_is_appimage
-        ? QLatin1String(" --appimage-extract-and-run --no-gui ")
-        : QLatin1String(" --no-gui ");
+    QString cmd = launch_prefix;
+    if (helper_is_appimage)
+        cmd += QLatin1String(" --appimage-extract-and-run");
+
+    // Pin Electron's userData directory to the exact config root whose
+    // gog_store/installed.json Chiron read, so Dark1HGL/Heroic cannot look up
+    // the game in a different userData dir and report it as "not installed".
+    if (!config_root.isEmpty() && !is_flatpak_heroic_root(config_root)) {
+        cmd += QChar(' ');
+        cmd += ::utils::escape_command(QLatin1String("--user-data-dir=") % config_root);
+    }
+
+    cmd += QLatin1String(" --no-gui ");
+    cmd += url;
 
     // Env sanitization is done in ProcessLauncher for the child process.
-    return launch_prefix % flags % url;
+    return cmd;
+}
+
+QJsonArray read_installed_gog_array(const QString& installed_path)
+{
+    QFile installed_file(installed_path);
+    if (!installed_file.open(QFile::ReadOnly | QFile::Text))
+        return {};
+
+    const QJsonDocument doc = QJsonDocument::fromJson(installed_file.readAll());
+    if (doc.isObject())
+        return doc.object().value(QLatin1String("installed")).toArray();
+    if (doc.isArray())
+        return doc.array();
+    return {};
 }
 
 void append_heroic_entries(
@@ -540,30 +652,40 @@ void append_heroic_entries(
     const QString& log_tag)
 {
     const HeroicLaunchers launchers = find_heroic_launchers(options, log_tag);
-    if (launchers.native_prefix.isEmpty() && launchers.flatpak_prefix.isEmpty())
+    if (launchers.empty())
         return;
 
     const QStringList roots = heroic_config_roots();
+    bool dark1hgl_root_has_games = false;
+    for (const QString& root : roots) {
+        if (!is_dark1hgl_config_root(root))
+            continue;
+        if (!read_installed_gog_array(root + QStringLiteral("/gog_store/installed.json")).isEmpty()) {
+            dark1hgl_root_has_games = true;
+            break;
+        }
+    }
+
     QSet<QString> seen_keys;
 
     for (const QString& root : roots) {
-        const QString launch_prefix = launch_prefix_for_root(launchers, root);
+        const QString installed_path = root + QStringLiteral("/gog_store/installed.json");
+        const QJsonArray installed = read_installed_gog_array(installed_path);
+        if (installed.isEmpty())
+            continue;
+
+        const QString launch_prefix = launch_prefix_for_root(launchers, root, dark1hgl_root_has_games, log_tag);
         if (launch_prefix.isEmpty())
             continue;
 
-        const QString installed_path = root + QStringLiteral("/gog_store/installed.json");
-        QFile installed_file(installed_path);
-        if (!installed_file.open(QFile::ReadOnly | QFile::Text))
-            continue;
+        if (!QFileInfo::exists(root + QStringLiteral("/gog_store/config.json"))) {
+            Log::warning(log_tag, LOGMSG(
+                "Found GOG installs in `%1`, but `%2/gog_store/config.json` is missing. "
+                "Log in to GOG inside Dark1HGL/Heroic so it loads its installed GOG games.")
+                .arg(installed_path, root));
+        }
 
-        const QJsonDocument doc = QJsonDocument::fromJson(installed_file.readAll());
-        QJsonArray installed;
-        if (doc.isObject())
-            installed = doc.object().value(QLatin1String("installed")).toArray();
-        else if (doc.isArray())
-            installed = doc.array();
-        else
-            continue;
+        int added_from_root = 0;
 
         for (const QJsonValue& value : installed) {
             const QJsonObject obj = value.toObject();
@@ -615,9 +737,13 @@ void append_heroic_entries(
                 std::move(id),
                 std::move(name),
                 std::move(exe),
-                build_heroic_launch_cmd(launch_prefix, app_name),
+                build_heroic_launch_cmd(launch_prefix, root, app_name),
                 paths::homePath());
+            added_from_root++;
         }
+
+        Log::info(log_tag, LOGMSG("Imported %1 GOG game(s) from `%2` via `%3` (userData `%4`)")
+            .arg(QString::number(added_from_root), installed_path, launch_prefix, root));
     }
 }
 

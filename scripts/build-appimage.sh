@@ -78,6 +78,11 @@ configure_and_build() {
   export CC="${CC:-gcc}"
   export CXX="${CXX:-g++}"
 
+  local extra_cmake_args=()
+  if [[ -d "${QT_PREFIX}/include/qtlibpng" ]]; then
+    extra_cmake_args+=("-DCMAKE_CXX_FLAGS=-I${QT_PREFIX}/include/qtlibpng")
+  fi
+
   log "Configuring CMake"
   cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
@@ -87,7 +92,8 @@ configure_and_build() {
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DPEGASUS_ENABLE_APNG=ON \
     -DPEGASUS_STATIC_CXX=ON \
-    -DPEGASUS_ENABLE_LTO=OFF
+    -DPEGASUS_ENABLE_LTO=OFF \
+    "${extra_cmake_args[@]}"
 
   log "Building"
   cmake --build "$BUILD_DIR" -j"$JOBS"

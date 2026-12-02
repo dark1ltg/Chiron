@@ -39,10 +39,11 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QStringList>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 1;
+constexpr int CACHE_SCHEMA_VERSION = 2;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -163,6 +164,27 @@ void add_metadata_fingerprints(QJsonArray& out, const QString& dir_path)
         add_file_fingerprint(out, it.next());
 }
 
+#ifdef Q_OS_LINUX
+void add_heroic_fingerprints(QJsonArray& out)
+{
+    QStringList roots;
+    const QStringList config_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    for (const QString& root : config_roots) {
+        roots << (root + QStringLiteral("/Dark1HGL"));
+        roots << (root + QStringLiteral("/dark1hgl"));
+        roots << (root + QStringLiteral("/Heroic"));
+        roots << (root + QStringLiteral("/heroic"));
+    }
+    roots << (paths::homePath() + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
+    roots.removeDuplicates();
+
+    for (const QString& root : roots) {
+        add_file_fingerprint(out, root + QStringLiteral("/gog_store/installed.json"));
+        add_file_fingerprint(out, root + QStringLiteral("/gog_store/config.json"));
+    }
+}
+#endif
+
 QJsonObject collection_to_json(const model::Collection& collection)
 {
     QJsonObject obj;
@@ -237,6 +259,7 @@ QString GameDataCache::buildFingerprint(
 {
     QJsonObject root;
     root[QStringLiteral("schema")] = CACHE_SCHEMA_VERSION;
+    root[QStringLiteral("revision")] = QStringLiteral(GIT_REVISION);
 
     QJsonArray provider_ids;
     for (const providers::Provider* provider : providers) {
@@ -251,11 +274,20 @@ QString GameDataCache::buildFingerprint(
     // scanning, so including it here would make load-time and save-time
     // fingerprints differ and cause permanent cache misses.
     QJsonArray metadata_files;
-    for (const QString& dir : paths::configDirs())
+    for (const QString& dir : paths::configDirs()) {
         add_metadata_fingerprints(metadata_files, dir);
+        add_file_fingerprint(metadata_files, QDir(dir).absoluteFilePath(QStringLiteral("settings.txt")));
+    }
     for (const QString& dir : sctx.root_game_dirs())
         add_metadata_fingerprints(metadata_files, dir);
     root[QStringLiteral("metadata_files")] = metadata_files;
+
+#ifdef Q_OS_LINUX
+    QJsonArray heroic_files;
+    add_heroic_fingerprints(heroic_files);
+    if (!heroic_files.isEmpty())
+        root[QStringLiteral("heroic_files")] = heroic_files;
+#endif
 
     const QJsonDocument doc(root);
     const QByteArray hash = QCryptographicHash::hash(doc.toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex();

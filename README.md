@@ -64,7 +64,7 @@ ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTh
 ## Build
 
 ```sh
-VERSION=0.2.4 ./scripts/build-appimage.sh   # → dist/Chiron-*-x86_64.AppImage
+VERSION=0.2.5 ./scripts/build-appimage.sh   # → dist/Chiron-*-x86_64.AppImage
 
 ```
 

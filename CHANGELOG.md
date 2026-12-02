@@ -2,6 +2,16 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.5] — 2026-12-02
+
+### Fixed
+
+- GOG games showing "Currently not installed" when launched from Chiron with Dark1HGL present:
+  - Invalidate the game index cache (`GameDataCache`) on Chiron version changes, `settings.txt` edits, and Heroic/Dark1HGL `gog_store/installed.json` or `config.json` changes so upgrades never replay stale launch commands
+  - Pin Electron's `--user-data-dir` to the exact config folder whose `gog_store/installed.json` Chiron read
+  - Separate Dark1HGL, stock Heroic, and Flatpak Heroic launcher detection and never cross-launch Flatpak or Dark1HGL installs with the wrong binary
+  - Search for Dark1HGL AppImages case-insensitively across `~/`, `~/Games`, nested folders, and `.desktop` entries (including Gear Lever / AppImageLauncher)
+
 ## [0.2.4] — 2026-11-23
 
 ### Fixed
