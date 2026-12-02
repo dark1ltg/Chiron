@@ -23,6 +23,8 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
@@ -245,6 +247,31 @@ QString html_to_plain_text(const QString& raw)
     out.replace(rx_many_newlines, QStringLiteral("\n\n"));
 
     return out.trimmed();
+}
+
+bool is_transient_network_error(const QNetworkReply* reply)
+{
+    if (!reply || reply->error() == QNetworkReply::NoError)
+        return false;
+
+    const int http_status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (reply->error() == QNetworkReply::ContentNotFoundError
+        || reply->error() == QNetworkReply::ContentGoneError
+        || http_status == 404
+        || http_status == 410) {
+        return false;
+    }
+    return true;
+}
+
+QString expand_home_path(const QString& raw)
+{
+    const QString trimmed = raw.trimmed();
+    if (trimmed == QLatin1String("~"))
+        return paths::homePath();
+    if (trimmed.startsWith(QLatin1String("~/")))
+        return paths::homePath() + trimmed.mid(1);
+    return trimmed;
 }
 
 } // namespace providers

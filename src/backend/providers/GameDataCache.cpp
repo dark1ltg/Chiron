@@ -687,6 +687,13 @@ void GameDataCache::save(
     const std::vector<model::Collection*>& collections,
     const std::vector<model::Game*>& games)
 {
+    if (sctx.has_failed_downloads()) {
+        Log::warning(LOGMSG("Skipping game index cache save because %1 online metadata download(s) failed; will retry on next launch")
+            .arg(QString::number(sctx.failed_download_count())));
+        clear();
+        return;
+    }
+
     QJsonObject root;
     root[QStringLiteral("schema")] = CACHE_SCHEMA_VERSION;
     root[QStringLiteral("fingerprint")] = buildFingerprint(sctx, providers);

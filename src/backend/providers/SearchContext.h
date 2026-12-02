@@ -69,6 +69,9 @@ public:
     bool has_network() const;
     SearchContext& schedule_download(const QUrl&, const std::function<void(QNetworkReply* const)>&);
     bool has_pending_downloads() const;
+    void mark_download_failed();
+    bool has_failed_downloads() const;
+    size_t failed_download_count() const;
     void abort_downloads();
 
     const HashMap<QString, model::GameFile*>& current_filepath_to_entry_map() const { return m_filepath_to_gamefile; }
@@ -84,6 +87,7 @@ private:
 
     QNetworkAccessManager* m_netman = nullptr;
     std::atomic<size_t> m_pending_downloads;
+    std::atomic<size_t> m_failed_downloads;
     size_t m_inflight_downloads = 0;
     bool m_aborted = false;
     bool m_finalized = false;

@@ -20,6 +20,8 @@
 #include <QString>
 #include <QJsonDocument>
 
+class QNetworkReply;
+
 
 namespace providers {
 
@@ -42,5 +44,7 @@ bool is_flatpak_app_installed(const QString& app_id);
 #endif // Q_OS_LINUX
 QString find_steam_call();
 QString html_to_plain_text(const QString& raw);
+bool is_transient_network_error(const QNetworkReply* reply);
+QString expand_home_path(const QString& raw);
 
 } // namespace providers

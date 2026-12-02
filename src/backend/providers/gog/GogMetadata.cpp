@@ -29,6 +29,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QRegularExpression>
 #include <array>
 
@@ -206,6 +207,7 @@ void Metadata::fill_from_network(const QString& gogid, model::Game& game, Search
     }};
 
     model::Game* const game_ptr = &game;
+    QPointer<SearchContext> sctx_ptr(&sctx);
     QString log_tag = m_log_tag;
     QString json_cache_dir = m_json_cache_dir;
     for (const auto& spec : requests) {
@@ -213,10 +215,12 @@ void Metadata::fill_from_network(const QString& gogid, model::Game& game, Search
             continue;
         const QString json_suffix = spec.suffix;
         const JsonCallback& json_callback = spec.callback;
-        sctx.schedule_download(spec.url, [log_tag, json_cache_dir, gogid, game_ptr, json_suffix, json_callback](QNetworkReply* const reply){
+        sctx.schedule_download(spec.url, [log_tag, json_cache_dir, gogid, game_ptr, sctx_ptr, json_suffix, json_callback](QNetworkReply* const reply){
             if (reply->error()) {
                 Log::warning(log_tag, LOGMSG("Downloading metadata for `%1` failed: %2")
                     .arg(game_ptr->title(), reply->errorString()));
+                if (sctx_ptr && providers::is_transient_network_error(reply))
+                    sctx_ptr->mark_download_failed();
                 return;
             }
 
@@ -227,6 +231,8 @@ void Metadata::fill_from_network(const QString& gogid, model::Game& game, Search
                        "Failed to parse the response of the server for game '%1', "
                        "either it's no longer available from the GOG Store or the GOG API has changed"
                    ).arg(game_ptr->title()));
+                if (sctx_ptr)
+                    sctx_ptr->mark_download_failed();
                 return;
             }
 
@@ -234,6 +240,8 @@ void Metadata::fill_from_network(const QString& gogid, model::Game& game, Search
             if (success) {
                 const QString json_name = gogid + json_suffix;
                 providers::cache_json(log_tag, json_cache_dir, json_name, json.toJson(QJsonDocument::Compact));
+            } else if (sctx_ptr) {
+                sctx_ptr->mark_download_failed();
             }
         });
     }

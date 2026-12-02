@@ -40,6 +40,7 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
     void uri_games_survive_restore();
+    void failed_downloads_skip_cache_save();
 #ifdef Q_OS_LINUX
     void native_gog_fingerprint_invalidates_on_change();
     void gog_five_line_gameinfo_id_parsed();
@@ -114,6 +115,47 @@ void test_GameDataCache::uri_games_survive_restore()
              QStringList { QStringLiteral("Global") });
     qDeleteAll(games);
     qDeleteAll(collections);
+}
+
+void test_GameDataCache::failed_downloads_skip_cache_save()
+{
+    const std::vector<providers::Provider*> no_providers;
+
+    // Seed a valid cache first so we also verify stale cache gets cleared on failed downloads.
+    {
+        providers::SearchContext sctx(QStringList {});
+        model::Collection& steam = *sctx.get_or_create_collection(QStringLiteral("Steam"));
+        model::Game& game = *sctx.create_game_for(steam);
+        sctx.game_add_uri(game, QStringLiteral("steam:100"));
+        game.setTitle(QStringLiteral("Seed Game"));
+        const auto [collections, games] = sctx.finalize(this->thread());
+        GameDataCache::save(sctx, no_providers, collections, games);
+        qDeleteAll(games);
+        qDeleteAll(collections);
+    }
+    {
+        providers::SearchContext check_sctx(QStringList {});
+        QVERIFY(GameDataCache::load(check_sctx, no_providers));
+    }
+
+    {
+        providers::SearchContext sctx(QStringList {});
+        model::Collection& steam = *sctx.get_or_create_collection(QStringLiteral("Steam"));
+        model::Game& game = *sctx.create_game_for(steam);
+        sctx.game_add_uri(game, QStringLiteral("steam:100"));
+        game.setTitle(QStringLiteral("Offline Game"));
+        sctx.mark_download_failed();
+        QVERIFY(sctx.has_failed_downloads());
+        QCOMPARE(sctx.failed_download_count(), static_cast<size_t>(1));
+
+        const auto [collections, games] = sctx.finalize(this->thread());
+        GameDataCache::save(sctx, no_providers, collections, games);
+        qDeleteAll(games);
+        qDeleteAll(collections);
+    }
+
+    providers::SearchContext reload_sctx(QStringList {});
+    QVERIFY(!GameDataCache::load(reload_sctx, no_providers));
 }
 
 #ifdef Q_OS_LINUX

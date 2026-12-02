@@ -29,6 +29,7 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QStringBuilder>
 
 
@@ -210,12 +211,15 @@ void Metadata::fill_from_network(const QString& appid, model::Game& game, Search
         return;
 
     model::Game* const game_ptr = &game;
+    QPointer<SearchContext> sctx_ptr(&sctx);
     QString log_tag = m_log_tag;
     QString json_cache_dir = m_json_cache_dir;
-    sctx.schedule_download(url, [appid, game_ptr, log_tag, json_cache_dir](QNetworkReply* const reply){
+    sctx.schedule_download(url, [appid, game_ptr, sctx_ptr, log_tag, json_cache_dir](QNetworkReply* const reply){
         if (reply->error()) {
             Log::warning(log_tag, LOGMSG("Downloading metadata for `%1` failed: %2")
                 .arg(game_ptr->title(), reply->errorString()));
+            if (sctx_ptr && providers::is_transient_network_error(reply))
+                sctx_ptr->mark_download_failed();
             return;
         }
 
@@ -226,12 +230,16 @@ void Metadata::fill_from_network(const QString& appid, model::Game& game, Search
                    "Failed to parse the response of the server for game '%1', "
                    "either it's no longer available from the Steam Store or the Steam API has changed"
                ).arg(game_ptr->title()));
+            if (sctx_ptr)
+                sctx_ptr->mark_download_failed();
             return;
         }
 
         const ApplyResult result = apply_json(appid, *game_ptr, json);
         if (result != ApplyResult::Invalid)
             providers::cache_json(log_tag, json_cache_dir, appid, json.toJson(QJsonDocument::Compact));
+        else if (sctx_ptr)
+            sctx_ptr->mark_download_failed();
     });
 }
 

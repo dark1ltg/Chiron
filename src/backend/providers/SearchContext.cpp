@@ -60,6 +60,7 @@ SearchContext::SearchContext(QStringList game_dirs, QObject* parent)
     : QObject(parent)
     , m_root_game_dirs(std::move(game_dirs))
     , m_pending_downloads(0)
+    , m_failed_downloads(0)
 {}
 
 SearchContext::~SearchContext()
@@ -371,6 +372,21 @@ bool SearchContext::has_network() const
 bool SearchContext::has_pending_downloads() const
 {
     return m_pending_downloads > 0;
+}
+
+void SearchContext::mark_download_failed()
+{
+    m_failed_downloads++;
+}
+
+bool SearchContext::has_failed_downloads() const
+{
+    return m_failed_downloads.load() > 0;
+}
+
+size_t SearchContext::failed_download_count() const
+{
+    return m_failed_downloads.load();
 }
 
 void SearchContext::abort_downloads()
