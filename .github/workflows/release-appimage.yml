@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without v prefix (e.g. 0.2.7)'
+        description: 'Release version without v prefix (e.g. 0.2.8)'
         required: true
-        default: '0.2.7'
+        default: '0.2.8'
 
 permissions:
   contents: write
@@ -75,16 +75,31 @@ jobs:
             libx11-dev libxext-dev libxrender-dev libdbus-1-dev libssl-dev \
             libjpeg-dev libpng-dev libicu-dev libinput-dev
 
+      - name: Package source archive
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p dist
+          tar \
+            --exclude='.git' \
+            --exclude='dist' \
+            --exclude='build*' \
+            --transform="s,^\.,Chiron-${VERSION}," \
+            -czf "dist/Chiron-${VERSION}-source.tar.gz" .
+          ls -lh "dist/Chiron-${VERSION}-source.tar.gz"
+
       - name: Build AppImage
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: ./scripts/build-appimage.sh
 
-      - name: Upload workflow artifact
+      - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Chiron-x86_64-AppImage
-          path: dist/Chiron-*.AppImage
+          name: Chiron-release-artifacts
+          path: |
+            dist/Chiron-*-x86_64.AppImage
+            dist/Chiron-*-source.tar.gz
 
       - name: Create GitHub Release
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
@@ -95,5 +110,6 @@ jobs:
           body_path: .github/release-notes.md
           files: |
             dist/Chiron-*-x86_64.AppImage
+            dist/Chiron-*-source.tar.gz
           fail_on_unmatched_files: true
           make_latest: true
