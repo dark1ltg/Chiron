@@ -2,6 +2,15 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.7] — 2026-12-02
+
+### Fixed
+
+- **Cache restore dropped game URIs (`GameDataCache`)**: Restore files that have a URI (`steam:`, `lutris:`) with `game_add_uri()` instead of `game_add_filepath()`, so favorites and playtime keep matching Steam/Lutris games after a cached startup
+- **Shared SQLite connection across threads (`SqliteDb`)**: Give each handle a unique connection name, bind every `QSqlQuery` to it, and always remove the connection (including after a failed `open()`), so the playtime writer thread and scan-time readers never share `qt_sql_default_connection`
+- **Fragile favorites writes (`Favorites`)**: Write `favorites.txt` with `QSaveFile` and clear the active task after a failed write so later saves still run
+- **Overlapping rescans (`Backend`)**: Ignore reload requests while a scan is still running instead of starting a second concurrent scan
+
 ## [0.2.6] — 2026-12-02
 
 ### Fixed
