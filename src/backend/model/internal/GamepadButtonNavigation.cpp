@@ -21,6 +21,7 @@
 #include <QKeyEvent>
 #include <QTimer>
 #include <QWindow>
+#include <vector>
 
 
 namespace {
@@ -138,6 +139,7 @@ void GamepadButtonNavigation::onDeviceDisconnected(int deviceId)
     const uint64_t btn_source = make_source_key(deviceId, false);
     const uint64_t axis_source = make_source_key(deviceId, true);
 
+    std::vector<GamepadButton> released_buttons;
     for (auto& pair : m_pressed_sources) {
         const bool removed_btn = pair.second.remove(btn_source);
         const bool removed_axis = pair.second.remove(axis_source);
@@ -145,16 +147,28 @@ void GamepadButtonNavigation::onDeviceDisconnected(int deviceId)
             const auto timer_it = m_timers.find(pair.first);
             if (timer_it != m_timers.cend())
                 timer_it->second->stop();
-            emit_key(m_keys.at(pair.first), QEvent::KeyRelease, false);
+            released_buttons.push_back(pair.first);
         }
     }
+    for (GamepadButton button : released_buttons)
+        emit_key(m_keys.at(button), QEvent::KeyRelease, false);
 }
 
 void GamepadButtonNavigation::stopAll()
 {
+    std::vector<GamepadButton> held_buttons;
+    for (const auto& pair : m_pressed_sources) {
+        if (!pair.second.isEmpty())
+            held_buttons.push_back(pair.first);
+    }
     m_pressed_sources.clear();
     for (const auto& pair : m_timers)
         pair.second->stop();
+    for (GamepadButton button : held_buttons) {
+        const auto key_it = m_keys.find(button);
+        if (key_it != m_keys.cend())
+            emit_key(key_it->second, QEvent::KeyRelease, false);
+    }
 }
 
 void GamepadButtonNavigation::onTimerTimeout()

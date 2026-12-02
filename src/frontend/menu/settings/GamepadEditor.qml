@@ -318,6 +318,8 @@ FocusScope {
                 height: itemHeight * visibleItems
                 clip: true
 
+                KeyNavigation.up: currentIndex <= 0 ? gamepadView : null
+
                 highlightRangeMode: ListView.ApplyRange
                 highlightMoveDuration: 0
                 preferredHighlightBegin: 2 * itemHeight

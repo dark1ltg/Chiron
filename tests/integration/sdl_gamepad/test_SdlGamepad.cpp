@@ -19,12 +19,15 @@
 
 #include "CliArgs.h"
 #include "Paths.h"
+#include "model/internal/GamepadButtonNavigation.h"
 #include "model/internal/GamepadManagerSDL2.h"
 
 #include <SDL.h>
 #include <QDir>
 #include <QFile>
+#include <QKeyEvent>
 #include <QTemporaryDir>
+#include <QWindow>
 
 
 class test_SdlGamepad : public QObject {
@@ -35,6 +38,7 @@ private slots:
     void update_mapping_preserves_axis_modifiers();
     void update_mapping_replaces_split_axis_and_inverted_conflict();
     void user_config_overrides_system_config();
+    void stop_all_releases_held_buttons();
 };
 
 void test_SdlGamepad::inits()
@@ -146,6 +150,47 @@ void test_SdlGamepad::user_config_overrides_system_config()
     QVERIFY2(active.find("a:b3") != std::string::npos, active.c_str());
     QVERIFY2(active.find("lefty:a1~") != std::string::npos, active.c_str());
     QVERIFY2(active.find("System Pad") == std::string::npos, active.c_str());
+}
+
+void test_SdlGamepad::stop_all_releases_held_buttons()
+{
+    struct KeyRecorder : public QObject {
+        QList<QPair<QEvent::Type, int>> events;
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+                auto* const key_ev = static_cast<QKeyEvent*>(event);
+                events.append({ event->type(), key_ev->key() });
+            }
+            return false;
+        }
+    };
+
+    QWindow win;
+    win.resize(100, 100);
+    win.show();
+    win.requestActivate();
+    if (!QTest::qWaitForWindowActive(&win, 1000) || !QGuiApplication::focusWindow())
+        QSKIP("No focus window available in this QPA environment");
+
+    KeyRecorder recorder;
+    QGuiApplication::focusWindow()->installEventFilter(&recorder);
+
+    GamepadButtonNavigation nav;
+    nav.onButtonChanged(1, GamepadButton::SOUTH, true);
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 1);
+    QCOMPARE(recorder.events.at(0).first, QEvent::KeyPress);
+
+    nav.stopAll();
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 2);
+    QCOMPARE(recorder.events.at(1).first, QEvent::KeyRelease);
+    QCOMPARE(recorder.events.at(1).second, recorder.events.at(0).second);
+
+    // Calling stopAll() again when nothing is held must not emit duplicate releases.
+    nav.stopAll();
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 2);
 }
 
 
