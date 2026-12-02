@@ -56,6 +56,7 @@ private slots:
 #endif
 #ifdef Q_OS_LINUX
     void heroic_launch_info();
+    void flatpak_ps_output_parsing();
     void singleton_lock_target();
     void heroic_process_matching();
     void heroic_transfer_argv_classification();
@@ -226,6 +227,33 @@ void test_ProcessLauncher::heroic_launch_info()
         { QStringLiteral("-L"), QStringLiteral("snes9x.so"), QStringLiteral("game.sfc") });
     QVERIFY(!non_heroic.is_heroic_launch);
     QVERIFY(!non_heroic.is_flatpak);
+}
+
+void test_ProcessLauncher::flatpak_ps_output_parsing()
+{
+    const QString app_id = QStringLiteral("com.heroicgameslauncher.hgl");
+
+    const auto running = helpers::parse_flatpak_ps_output(
+        QStringLiteral(
+            "com.valvesoftware.Steam\t1234\n"
+            "com.heroicgameslauncher.hgl\t4242\n"
+            "com.heroicgameslauncher.hgl   9001\n"
+            "com.heroicgameslauncher.hgl.extra\t7777\n"),
+        app_id);
+    QVERIFY(running.running);
+    QCOMPARE(running.pids, (std::vector<qint64> { 4242, 9001 }));
+
+    const auto invalid_pid = helpers::parse_flatpak_ps_output(
+        QStringLiteral("com.heroicgameslauncher.hgl\t1\ncom.heroicgameslauncher.hgl\tnotapid\n"),
+        app_id);
+    QVERIFY(invalid_pid.running);
+    QVERIFY(invalid_pid.pids.empty());
+
+    const auto not_running = helpers::parse_flatpak_ps_output(
+        QStringLiteral("com.valvesoftware.Steam\t1234\n"),
+        app_id);
+    QVERIFY(!not_running.running);
+    QVERIFY(not_running.pids.empty());
 }
 
 void test_ProcessLauncher::singleton_lock_target()

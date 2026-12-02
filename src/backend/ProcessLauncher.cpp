@@ -371,8 +371,10 @@ std::vector<qint64> find_descendant_pids(qint64 root_pid)
 helpers::HeroicTransferKind active_heroic_transfer_kind(qint64 parent_pid)
 {
     helpers::HeroicTransferKind detected = helpers::HeroicTransferKind::None;
-    for (qint64 child : find_descendant_pids(parent_pid)) {
-        const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
+    std::vector<qint64> pids = find_descendant_pids(parent_pid);
+    pids.push_back(parent_pid);
+    for (qint64 pid : pids) {
+        const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
         const QStringList argv = read_proc_argv(proc_dir);
         const helpers::HeroicTransferKind kind = helpers::classify_heroic_transfer_argv(argv);
         if (kind == helpers::HeroicTransferKind::Download)
@@ -431,20 +433,20 @@ bool wait_for_pids_exit(const std::vector<qint64>& pids, const QString& expected
     return false;
 }
 
-bool flatpak_heroic_is_running()
+helpers::FlatpakPsState flatpak_heroic_state()
 {
     QProcess ps;
     const QString cmd = QStringLiteral("flatpak");
-    const QStringList args { QStringLiteral("ps"), QStringLiteral("--columns=application") };
+    const QStringList args { QStringLiteral("ps"), QStringLiteral("--columns=application,pid") };
     ps.setProcessEnvironment(sanitized_child_environment(cmd, args));
     ps.start(cmd, args);
     if (!ps.waitForFinished(2000)) {
         ps.kill();
         ps.waitForFinished(500);
-        return false;
+        return {};
     }
     const QString out = QString::fromLocal8Bit(ps.readAllStandardOutput());
-    return out.contains(QLatin1String("com.heroicgameslauncher.hgl"), Qt::CaseInsensitive);
+    return helpers::parse_flatpak_ps_output(out, QStringLiteral("com.heroicgameslauncher.hgl"));
 }
 
 void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString& phase)
@@ -546,25 +548,62 @@ void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
         }
     }
 
-    if (info.is_flatpak && flatpak_heroic_is_running()) {
-        Log::info(LOGMSG("Closing Flatpak Heroic instance (%1)").arg(phase));
-        QProcess kill_proc;
-        const QString cmd = QStringLiteral("flatpak");
-        const QStringList args {
-            QStringLiteral("kill"),
-            QStringLiteral("com.heroicgameslauncher.hgl"),
-        };
-        kill_proc.setProcessEnvironment(sanitized_child_environment(cmd, args));
-        kill_proc.start(cmd, args);
-        if (!kill_proc.waitForFinished(5000)) {
-            kill_proc.kill();
-            kill_proc.waitForFinished(500);
-        }
-        // Wait for the Flatpak sandbox to actually disappear before launching a new one
-        for (int waited = 0; waited < 3000; waited += 100) {
-            if (!flatpak_heroic_is_running())
-                break;
-            pump_ui_sleep(100);
+    if (info.is_flatpak) {
+        const helpers::FlatpakPsState fp_state = flatpak_heroic_state();
+        if (fp_state.running) {
+            bool transfer_active = false;
+            for (qint64 fp_pid : fp_state.pids) {
+                helpers::HeroicTransferKind transfer = active_heroic_transfer_kind(fp_pid);
+                if (transfer == helpers::HeroicTransferKind::SaveSync) {
+                    Log::info(LOGMSG("Flatpak Heroic pid %1 is running cloud save sync (%2); waiting for it to finish before closing")
+                        .arg(fp_pid).arg(phase));
+                    constexpr int max_sync_wait_ms = 30000;
+                    constexpr int poll_step_ms = 100;
+                    for (int waited = 0; waited < max_sync_wait_ms; waited += poll_step_ms) {
+                        if (::kill(static_cast<pid_t>(fp_pid), 0) != 0) {
+                            transfer = helpers::HeroicTransferKind::None;
+                            break;
+                        }
+                        transfer = active_heroic_transfer_kind(fp_pid);
+                        if (transfer != helpers::HeroicTransferKind::SaveSync)
+                            break;
+                        pump_ui_sleep(poll_step_ms);
+                    }
+                }
+
+                if (transfer != helpers::HeroicTransferKind::None) {
+                    Log::warning(LOGMSG("Flatpak Heroic pid %1 has an active %2 (%3); leaving it running to avoid data loss")
+                        .arg(fp_pid)
+                        .arg(transfer == helpers::HeroicTransferKind::SaveSync
+                            ? QStringLiteral("cloud save sync")
+                            : QStringLiteral("download"))
+                        .arg(phase));
+                    transfer_active = true;
+                    break;
+                }
+            }
+
+            if (!transfer_active && flatpak_heroic_state().running) {
+                Log::info(LOGMSG("Closing Flatpak Heroic instance (%1)").arg(phase));
+                QProcess kill_proc;
+                const QString cmd = QStringLiteral("flatpak");
+                const QStringList args {
+                    QStringLiteral("kill"),
+                    QStringLiteral("com.heroicgameslauncher.hgl"),
+                };
+                kill_proc.setProcessEnvironment(sanitized_child_environment(cmd, args));
+                kill_proc.start(cmd, args);
+                if (!kill_proc.waitForFinished(5000)) {
+                    kill_proc.kill();
+                    kill_proc.waitForFinished(500);
+                }
+                // Wait for the Flatpak sandbox to actually disappear before launching a new one
+                for (int waited = 0; waited < 3000; waited += 100) {
+                    if (!flatpak_heroic_state().running)
+                        break;
+                    pump_ui_sleep(100);
+                }
+            }
         }
     }
 }
@@ -733,6 +772,33 @@ HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
         }
     }
     return HeroicTransferKind::None;
+}
+
+FlatpakPsState parse_flatpak_ps_output(const QString& output, const QString& app_id)
+{
+    FlatpakPsState state;
+    if (app_id.isEmpty())
+        return state;
+
+    static const QRegularExpression ws_re(QStringLiteral("\\s+"));
+    const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString& raw_line : lines) {
+        const QString line = raw_line.trimmed();
+        if (line.isEmpty())
+            continue;
+        const QStringList cols = line.split(ws_re, Qt::SkipEmptyParts);
+        if (cols.isEmpty() || cols.first().compare(app_id, Qt::CaseInsensitive) != 0)
+            continue;
+
+        state.running = true;
+        if (cols.size() >= 2) {
+            bool ok = false;
+            const qint64 pid = cols.at(1).toLongLong(&ok);
+            if (ok && pid > 1 && std::find(state.pids.cbegin(), state.pids.cend(), pid) == state.pids.cend())
+                state.pids.push_back(pid);
+        }
+    }
+    return state;
 }
 
 QString detect_heroic_fatal_launch_error(const QString& line)

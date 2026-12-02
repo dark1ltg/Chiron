@@ -19,6 +19,7 @@
 
 #include <QObject>
 #include <QProcess>
+#include <vector>
 
 namespace model { class GameFile; }
 
@@ -38,10 +39,15 @@ enum class HeroicTransferKind {
     SaveSync,
     Download,
 };
+struct FlatpakPsState {
+    bool running = false;
+    std::vector<qint64> pids;
+};
 HeroicLaunchInfo extract_heroic_launch_info(const QString& command, const QStringList& args);
 qint64 parse_singleton_lock_target(const QString& target, const QString& local_hostname = QString());
 bool matches_heroic_process(const QString& exe_path, const QString& comm, const QStringList& argv, const QString& expected_user_data_dir);
 HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv);
+FlatpakPsState parse_flatpak_ps_output(const QString& output, const QString& app_id);
 QString detect_heroic_fatal_launch_error(const QString& line);
 #endif
 } // namespace helpers
