@@ -47,10 +47,10 @@ void replace_env_vars(QString& param)
     while (match.hasMatch()) {
         const int from = match.capturedStart();
         const int len = match.capturedLength();
-        param.replace(from, len, env.value(match.captured(1)));
+        const QString replacement = env.value(match.captured(1));
+        param.replace(from, len, replacement);
 
-        const int match_offset = match.capturedStart() + match.capturedLength();
-        match = rx_env.match(param, match_offset);
+        match = rx_env.match(param, from + replacement.length());
     }
 }
 

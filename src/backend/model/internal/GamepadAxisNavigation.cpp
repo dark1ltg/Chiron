@@ -75,6 +75,16 @@ GamepadAxisNavigation::GamepadAxisNavigation(QObject* parent)
     : QObject(parent)
 {}
 
+void GamepadAxisNavigation::reset()
+{
+    devices.clear();
+}
+
+void GamepadAxisNavigation::onDeviceDisconnected(int deviceId)
+{
+    devices.erase(deviceId);
+}
+
 void GamepadAxisNavigation::onAxisEvent(int deviceId, GamepadAxis axis, double axisValue)
 {
     if (axis == GamepadAxis::INVALID)

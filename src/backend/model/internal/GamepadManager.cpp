@@ -92,6 +92,7 @@ void GamepadManager::start(const backend::CliArgs& args)
 void GamepadManager::stop()
 {
 #ifndef Q_OS_ANDROID
+    padaxisnav.reset();
     padbuttonnav.stopAll();
 #endif
     m_backend->stop();
@@ -128,6 +129,11 @@ void GamepadManager::bkOnConnected(int device_id, QString name)
     if (name.isEmpty())
         name = QLatin1String("generic");
 
+    if (model::Gamepad* const existing = m_devices->findById(device_id)) {
+        existing->setName(std::move(name));
+        return;
+    }
+
     m_devices->append(new Gamepad(device_id, name, m_devices));
 
     Log::info(m_log_tag, LOGMSG("Connected device %1 (%2)").arg(pretty_id(device_id), name));
@@ -137,6 +143,10 @@ void GamepadManager::bkOnConnected(int device_id, QString name)
 void GamepadManager::bkOnDisconnected(int device_id)
 {
     QString name;
+
+#ifndef Q_OS_ANDROID
+    padaxisnav.onDeviceDisconnected(device_id);
+#endif
 
     model::Gamepad* const gamepad = m_devices->findById(device_id);
     if (gamepad) {

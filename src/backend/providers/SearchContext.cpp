@@ -31,6 +31,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSslSocket>
+#include <QThread>
 
 
 namespace {
@@ -285,9 +286,11 @@ std::pair<std::vector<model::Collection*>, std::vector<model::Game*>> SearchCont
         games.emplace_back(pair.first);
     }
     if (parent) {
+        const bool same_thread = parent->thread() == QThread::currentThread();
         for (model::Game* game : games) {
             game->moveToThread(parent->thread());
-            game->setParent(parent);
+            if (same_thread)
+                game->setParent(parent);
         }
     }
 
@@ -298,9 +301,11 @@ std::pair<std::vector<model::Collection*>, std::vector<model::Game*>> SearchCont
         collections.emplace_back(pair.second);
 
     if (parent) {
+        const bool same_thread = parent->thread() == QThread::currentThread();
         for (model::Collection* coll : collections) {
             coll->moveToThread(parent->thread());
-            coll->setParent(parent);
+            if (same_thread)
+                coll->setParent(parent);
         }
     }
 
@@ -357,6 +362,7 @@ SearchContext& SearchContext::schedule_download(
     QObject::connect(reply, &QNetworkReply::finished,
         this, [this, reply, on_finish_callback]{
             on_finish_callback(reply);
+            reply->deleteLater();
             m_pending_downloads--;
             emit downloadCompleted();
         });

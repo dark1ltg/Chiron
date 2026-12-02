@@ -63,6 +63,8 @@ void cache_json(const QString& provider_prefix,
                 const QByteArray& bytes)
 {
     const QString json_path = cached_json_path(provider_prefix, provider_dir, entryname);
+    if (json_path.isEmpty())
+        return;
 
     QFile json_file(json_path);
     if (!json_file.open(QIODevice::WriteOnly)) {
@@ -83,6 +85,8 @@ QJsonDocument read_json_from_cache(const QString& provider_prefix,
                                    const QString& entryname)
 {
     const QString json_path = cached_json_path(provider_prefix, provider_dir, entryname);
+    if (json_path.isEmpty())
+        return {};
 
     QFile json_file(json_path);
     if (!json_file.open(QIODevice::ReadOnly))
@@ -105,6 +109,8 @@ void delete_cached_json(const QString& provider_prefix,
                         const QString& entryname)
 {
     const QString json_path = cached_json_path(provider_prefix, provider_dir, entryname);
+    if (json_path.isEmpty())
+        return;
 
     QFile::remove(json_path);
 }

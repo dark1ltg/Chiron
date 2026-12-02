@@ -22,6 +22,8 @@
 #include "Log.h"
 #include "Provider.h"
 #include "SearchContext.h"
+#include "model/gaming/Collection.h"
+#include "model/gaming/Game.h"
 
 #include <QtConcurrent/QtConcurrent>
 
@@ -46,13 +48,22 @@ ProviderManager::ProviderManager(QObject* parent)
 {
     for (const auto& provider : AppSettings::providers()) {
         connect(provider.get(), &providers::Provider::progressChanged,
-                this, &ProviderManager::onProviderProgressChanged);
+                this, &ProviderManager::onProviderProgressChanged, Qt::DirectConnection);
     }
 }
 
 ProviderManager::~ProviderManager()
 {
     m_future.waitForFinished();
+
+    for (model::Game* game : m_found_games) {
+        if (game && !game->parent())
+            delete game;
+    }
+    for (model::Collection* coll : m_found_collections) {
+        if (coll && !coll->parent())
+            delete coll;
+    }
 }
 
 void ProviderManager::run(const bool force_refresh)
@@ -123,7 +134,7 @@ void ProviderManager::run(const bool force_refresh)
 
             const bool has_progress = !(provider.flags() & providers::PROVIDER_FLAG_HIDE_PROGRESS);
             if (has_progress)
-                m_current_progress += m_progress_step;
+                m_current_progress = qMin(1.f, m_current_progress + m_progress_step);
         }
         m_current_progress = 1.f;
         m_current_stage = QString();
@@ -163,7 +174,8 @@ void ProviderManager::onProviderProgressChanged(float percent)
         return;
 
     const float safe_percent = qBound(0.f, percent, 1.f);
-    emit scanProgressChanged(m_current_progress + m_progress_step * safe_percent, m_current_stage);
+    const float total_progress = qBound(0.f, m_current_progress + m_progress_step * safe_percent, 1.f);
+    emit scanProgressChanged(total_progress, m_current_stage);
 }
 
 

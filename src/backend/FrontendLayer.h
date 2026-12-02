@@ -18,8 +18,10 @@
 #pragma once
 
 #include <QObject>
+#include <memory>
 
 class QQmlApplicationEngine;
+class QQmlNetworkAccessManagerFactory;
 
 
 /// Manages the dynamic reload of the frontend layer
@@ -38,6 +40,7 @@ class FrontendLayer : public QObject {
 
 public:
     explicit FrontendLayer(QObject* const api_public, QObject* const api_private, QObject* parent = nullptr);
+    ~FrontendLayer() override;
 
     void rebuild();
     void teardown();
@@ -54,4 +57,5 @@ private:
     QObject* const m_api_public;
     QObject* const m_api_private;
     QQmlApplicationEngine* m_engine;
+    std::unique_ptr<QQmlNetworkAccessManagerFactory> m_nam_factory;
 };

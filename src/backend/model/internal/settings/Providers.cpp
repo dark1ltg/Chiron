@@ -84,6 +84,9 @@ QVariant Providers::data(const QModelIndex& index, int role) const
 
 bool Providers::setData(const QModelIndex& index, const QVariant& value, int role)
 {
+    if (!index.isValid() || index.row() < 0 || rowCount() <= index.row())
+        return false;
+
     if (data(index, role) == value)
         return false;
 

@@ -27,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QNetworkReply>
 #include <QStringBuilder>
 
@@ -60,38 +61,49 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
 
     model::Assets& assets = game.assetsMut(); // FIXME: update signals
 
-    game.setTitle(app_data[QL1("name")].toString())
-        .setSummary(app_data[QL1("short_description")].toString())
+    const QString title = app_data[QL1("name")].toString();
+    if (!title.isEmpty())
+        game.setTitle(title);
+
+    game.setSummary(app_data[QL1("short_description")].toString())
         .setDescription(app_data[QL1("about_the_game")].toString());
 
     const auto reldate_obj = app_data[QL1("release_date")].toObject();
     if (!reldate_obj.isEmpty()) {
         const QString date_str = reldate_obj[QL1("date")].toString();
 
-        // FIXME: the date format will likely fail for non-English locales (see Qt docs)
-        const QDateTime datetime(QDateTime::fromString(date_str, QL1("d MMM, yyyy")));
-        if (datetime.isValid())
-            game.setReleaseDate(datetime.date());
+        const QDate release_date = QLocale::c().toDate(date_str, QStringLiteral("d MMM, yyyy"));
+        if (release_date.isValid())
+            game.setReleaseDate(release_date);
     }
 
     const QString header_image = app_data[QL1("header_image")].toString();
-    assets
-        .add_uri(AssetType::LOGO, header_image)
-        .add_uri(AssetType::UI_STEAMGRID, header_image)
-        .add_uri(AssetType::BOX_FRONT, header_image);
+    if (!header_image.isEmpty()) {
+        assets
+            .add_uri(AssetType::LOGO, header_image)
+            .add_uri(AssetType::UI_STEAMGRID, header_image)
+            .add_uri(AssetType::BOX_FRONT, header_image);
+    }
 
     const QJsonArray developer_arr = app_data[QL1("developers")].toArray();
-    for (const auto& arr_entry : developer_arr)
-        game.developerList().append(arr_entry.toString());
+    for (const auto& arr_entry : developer_arr) {
+        const QString developer = arr_entry.toString();
+        if (!developer.isEmpty())
+            game.developerList().append(developer);
+    }
 
     const QJsonArray publisher_arr = app_data[QL1("publishers")].toArray();
-    for (const auto& arr_entry : publisher_arr)
-        game.publisherList().append(arr_entry.toString());
+    for (const auto& arr_entry : publisher_arr) {
+        const QString publisher = arr_entry.toString();
+        if (!publisher.isEmpty())
+            game.publisherList().append(publisher);
+    }
 
     const auto metacritic_obj = app_data[QL1("metacritic")].toObject();
     if (!metacritic_obj.isEmpty()) {
-        const double score = metacritic_obj[QL1("score")].toDouble(-1);
-        game.setRating(score / 100.0);
+        const double score = metacritic_obj[QL1("score")].toDouble(-1.0);
+        if (score >= 0.0)
+            game.setRating(static_cast<float>(score / 100.0));
     }
 
     const auto genre_arr = app_data[QL1("genres")].toArray();
@@ -139,7 +151,7 @@ bool apply_json(model::Game& game, const QJsonDocument& json)
 
         const auto webm_obj = movie_obj[QL1("webm")].toObject();
         if (webm_obj.isEmpty())
-            break;
+            continue;
 
         const QString p480_path = webm_obj[QL1("480")].toString();
         if (!p480_path.isEmpty())

@@ -82,7 +82,7 @@ HashMap<QString, PlayniteEmulator> PlayniteMetadataParser::parse_emulator_metada
         PlayniteEmulator emu;
         const auto emu_json = JsonObjectHelper(json_object);
         emu.id = emu_json.get_string(QStringLiteral("Id"));
-        emu.name = emu_json.get_string(QStringLiteral("name"));
+        emu.name = emu_json.get_string(QStringLiteral("Name"));
         auto profiles = emu_json.get_json_array(QStringLiteral("Profiles"));
         for (const QJsonValueRef& profile : profiles) {
             PlayniteEmulator::EmulatorProfile emu_profile;

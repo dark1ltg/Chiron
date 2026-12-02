@@ -29,8 +29,11 @@ class GamepadAxisNavigation : public QObject {
 public:
     explicit GamepadAxisNavigation(QObject* parent = nullptr);
 
+    void reset();
+
 public slots:
     void onAxisEvent(int deviceId, GamepadAxis axis, double axisValue);
+    void onDeviceDisconnected(int deviceId);
 
 signals:
     void buttonChanged(int deviceId, GamepadButton button, bool pressed);

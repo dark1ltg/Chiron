@@ -51,8 +51,18 @@ FrontendLayer::FrontendLayer(QObject* const api_public, QObject* const api_priva
     , m_api_public(api_public)
     , m_api_private(api_private)
     , m_engine(nullptr)
+    , m_nam_factory(new DiskCachedNAMFactory)
 {
     // Note: the pointer to the Api is non-owning and constant during the runtime
+}
+
+FrontendLayer::~FrontendLayer()
+{
+    // Ensure the QML engine is destroyed before m_nam_factory.
+    if (m_engine) {
+        delete m_engine;
+        m_engine = nullptr;
+    }
 }
 
 void FrontendLayer::rebuild()
@@ -62,7 +72,7 @@ void FrontendLayer::rebuild()
     m_engine = new QQmlApplicationEngine(this);
     m_engine->addImportPath(QStringLiteral("lib/qml"));
     m_engine->addImportPath(QStringLiteral("qml"));
-    m_engine->setNetworkAccessManagerFactory(new DiskCachedNAMFactory);
+    m_engine->setNetworkAccessManagerFactory(m_nam_factory.get());
 
     m_engine->addImageProvider(QStringLiteral("blurhash"), new BlurhashProvider);
 #ifdef Q_OS_ANDROID

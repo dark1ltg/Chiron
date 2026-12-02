@@ -234,8 +234,9 @@ void AppSettings::parse_gamedirs(const std::function<void(const QString&)>& call
 
         QString line;
         while (stream.readLineInto(&line, LINE_MAX_LEN)) {
-            if (!line.startsWith('#'))
-                callback(line);
+            const QString trimmed = line.trimmed();
+            if (!trimmed.isEmpty() && !trimmed.startsWith('#'))
+                callback(trimmed);
         }
     }
 }

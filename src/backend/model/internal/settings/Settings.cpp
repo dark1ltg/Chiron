@@ -29,6 +29,7 @@
 #include <QCursor>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QSaveFile>
 #include <QSet>
 #include <QTextStream>
 
@@ -44,8 +45,8 @@ void rewrite_gamedircfg(const std::function<void(QTextStream&)>& callback)
 {
     const QString config_file_path = paths::writableConfigDir() + QStringLiteral("/game_dirs.txt");
 
-    QFile config_file(config_file_path);
-    if (!config_file.open(QFile::WriteOnly | QFile::Text)) {
+    QSaveFile config_file(config_file_path);
+    if (!config_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         Log::warning(LOGMSG("Failed to save game directory settings to `%1`").arg(config_file_path));
         return;
     }
@@ -53,6 +54,11 @@ void rewrite_gamedircfg(const std::function<void(QTextStream&)>& callback)
     QTextStream stream(&config_file);
     stream.setCodec("UTF-8");
     callback(stream);
+    stream.flush();
+    if (stream.status() != QTextStream::Ok || !config_file.commit()) {
+        Log::warning(LOGMSG("Failed to save game directory settings to `%1`").arg(config_file_path));
+        return;
+    }
     Log::info(LOGMSG("Game directory list saved"));
 }
 
@@ -208,8 +214,8 @@ void Settings::removeGameDirs(const QVariantList& idx_var_list)
             idx_list.push_back(idx);
     }
 
-    idx_list.erase(std::unique(idx_list.begin(), idx_list.end()), idx_list.end());
     std::sort(idx_list.rbegin(), idx_list.rend()); // to remove the largest index first
+    idx_list.erase(std::unique(idx_list.begin(), idx_list.end()), idx_list.end());
 
 
     auto dirlist = gameDirs();

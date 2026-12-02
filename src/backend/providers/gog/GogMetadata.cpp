@@ -61,7 +61,9 @@ bool apply_api_json(const QString&, model::Game& game, const QJsonDocument& json
     }
 
     const auto date_raw = json_root[QLatin1String("release_date")].toString();
-    game.setReleaseDate(QDate::fromString(date_raw, Qt::ISODate));
+    const QDate release_date = QDate::fromString(date_raw, Qt::ISODate);
+    if (release_date.isValid())
+        game.setReleaseDate(release_date);
 
 
     model::Assets& assets = game.assetsMut();  // FIXME: update signals?
@@ -112,12 +114,20 @@ bool apply_embed_json(const QString& gogid, model::Game& game, const QJsonDocume
         if (!ok || id <= 0 || QString::number(id) != gogid)
             continue;
 
-        game.developerList().append(product[QLatin1String("developer")].toString());
-        game.publisherList().append(product[QLatin1String("publisher")].toString());
+        const QString developer = product[QLatin1String("developer")].toString();
+        if (!developer.isEmpty())
+            game.developerList().append(developer);
+
+        const QString publisher = product[QLatin1String("publisher")].toString();
+        if (!publisher.isEmpty())
+            game.publisherList().append(publisher);
 
         const auto genres = product[QLatin1String("genres")].toArray();
-        for (const auto& genres_entry : genres)
-            game.genreList().append(genres_entry.toString());
+        for (const auto& genres_entry : genres) {
+            const QString genre = genres_entry.toString();
+            if (!genre.isEmpty())
+                game.genreList().append(genre);
+        }
     }
 
     return true;

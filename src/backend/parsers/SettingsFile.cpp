@@ -29,6 +29,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QKeySequence>
+#include <QSaveFile>
 
 
 namespace {
@@ -303,8 +304,8 @@ SaveContext::SaveContext()
 
 void SaveContext::save() const
 {
-    QFile config_file(config_path);
-    if (!config_file.open(QFile::WriteOnly | QFile::Text)) {
+    QSaveFile config_file(config_path);
+    if (!config_file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         Log::warning(LOGMSG("Failed to save program settings to `%1`").arg(config_path));
         return;
     }
@@ -315,6 +316,12 @@ void SaveContext::save() const
     print_general(stream);
     print_providers(stream);
     print_keys(stream);
+
+    stream.flush();
+    if (stream.status() != QTextStream::Ok || !config_file.commit()) {
+        Log::warning(LOGMSG("Failed to save program settings to `%1`").arg(config_path));
+        return;
+    }
 
     Log::info(LOGMSG("Program settings saved"));
 }

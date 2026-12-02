@@ -45,7 +45,7 @@
 #include <QStringList>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 3;
+constexpr int CACHE_SCHEMA_VERSION = 4;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -305,6 +305,8 @@ QJsonObject game_to_json(const model::Game& game)
     QJsonObject obj;
     obj[QStringLiteral("title")] = game.title();
     obj[QStringLiteral("sort_by")] = game.sortBy();
+    if (game.hasSlug())
+        obj[QStringLiteral("slug")] = game.slug();
     obj[QStringLiteral("summary")] = game.summary();
     obj[QStringLiteral("description")] = game.description();
     add_non_empty_array(obj, QStringLiteral("developers"), string_list_to_json(game.developerListConst()));
@@ -443,6 +445,9 @@ bool GameDataCache::load(
         model::Game* game = sctx.create_game();
         game->setTitle(title);
         game->setSortBy(obj.value(QStringLiteral("sort_by")).toString());
+        const QString slug = obj.value(QStringLiteral("slug")).toString();
+        if (!slug.isEmpty())
+            game->setSlug(slug);
         game->setSummary(obj.value(QStringLiteral("summary")).toString());
         game->setDescription(obj.value(QStringLiteral("description")).toString());
         game->developerList().append(json_to_string_list(obj.value(QStringLiteral("developers"))));
@@ -519,7 +524,12 @@ void GameDataCache::save(
         return;
     }
 
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+    const QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    if (file.write(payload) != payload.size()) {
+        file.cancelWriting();
+        Log::warning(LOGMSG("Could not write game index cache"));
+        return;
+    }
     if (!file.commit())
         Log::warning(LOGMSG("Could not write game index cache"));
     else

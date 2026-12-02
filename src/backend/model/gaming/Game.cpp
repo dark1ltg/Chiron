@@ -100,7 +100,7 @@ void Game::onEntryPlayStatsChanged()
         [](int sum, const model::GameFile* const gamefile){
             return sum + gamefile->playCount();
         });
-    m_data.playstats.play_time = std::accumulate(filelist.cbegin(), filelist.cend(), 0,
+    m_data.playstats.play_time = std::accumulate(filelist.cbegin(), filelist.cend(), qint64(0),
         [](qint64 sum, const model::GameFile* const gamefile){
             return sum + gamefile->playTime();
         });

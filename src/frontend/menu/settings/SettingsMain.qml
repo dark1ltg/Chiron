@@ -287,7 +287,10 @@ FocusScope {
         index: root.hideDelayIndex(Internal.settings.hideDelayAfterLaunch)
 
         onClose: options.focus = true
-        onSelect: Internal.settings.hideDelayAfterLaunch = hideDelayModel.get(index).value
+        onSelect: {
+            if (index >= 0 && index < hideDelayModel.count)
+                Internal.settings.hideDelayAfterLaunch = hideDelayModel.get(index).value;
+        }
     }
     MultivalueBox {
         id: themeBox

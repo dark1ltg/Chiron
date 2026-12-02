@@ -48,24 +48,26 @@ private:
     QDateTime m_last_launch_time;
 
     struct QueueEntry {
-        model::GameFile* const gamefile;
+        const QString path;
         const QDateTime launch_time;
         const qint64 duration;
 
-        QueueEntry(model::GameFile* const gamefile, QDateTime launch_time, qint64 duration)
-            : gamefile(std::move(gamefile))
+        QueueEntry(QString path, QDateTime launch_time, qint64 duration)
+            : path(std::move(path))
             , launch_time(std::move(launch_time))
-            , duration(std::move(duration))
+            , duration(duration)
         {}
     };
     std::vector<QueueEntry> m_pending_tasks;
     std::vector<QueueEntry> m_active_tasks;
 
     struct MigrationQueueEntry {
-        model::GameFile* const gamefile;
+        const QString old_path;
+        const QString new_uri;
 
-        MigrationQueueEntry(model::GameFile* const gamefile)
-            : gamefile(std::move(gamefile))
+        MigrationQueueEntry(QString old_path, QString new_uri)
+            : old_path(std::move(old_path))
+            , new_uri(std::move(new_uri))
         {}
     };
     std::vector<MigrationQueueEntry> m_pending_migrations;
