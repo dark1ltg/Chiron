@@ -31,6 +31,8 @@
 
 #ifdef Q_OS_ANDROID
 #include "platform/AndroidHelpers.h"
+#elif defined(Q_OS_LINUX)
+#include "platform/LinuxChildEnv.h"
 #endif
 
 
@@ -95,28 +97,7 @@ void execute_all(const std::vector<QString>& paths, const QStringList& args)
         QProcess proc;
         proc.setProcessChannelMode(QProcess::ForwardedChannels);
         #ifdef Q_OS_LINUX
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        const bool inside_appimage = env.contains(QStringLiteral("APPIMAGE"))
-            || env.contains(QStringLiteral("APPDIR"));
-        const QStringList drop {
-            QStringLiteral("QT_PLUGIN_PATH"),
-            QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
-            QStringLiteral("QML2_IMPORT_PATH"),
-            QStringLiteral("QT_QPA_PLATFORMTHEME"),
-            QStringLiteral("APPDIR"),
-            QStringLiteral("APPIMAGE"),
-            QStringLiteral("ARGV0"),
-            QStringLiteral("PYTHONHOME"),
-            QStringLiteral("PYTHONPATH"),
-            QStringLiteral("PERLLIB"),
-        };
-        for (const QString& key : drop)
-            env.remove(key);
-        if (inside_appimage) {
-            env.remove(QStringLiteral("LD_LIBRARY_PATH"));
-            env.remove(QStringLiteral("LD_PRELOAD"));
-        }
-        proc.setProcessEnvironment(env);
+        proc.setProcessEnvironment(platform::sanitized_linux_child_environment(paths[i], args));
         #endif
         proc.start(paths[i], args);
         if (!proc.waitForStarted(5000)) {

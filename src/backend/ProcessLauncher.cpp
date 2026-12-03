@@ -27,6 +27,8 @@
 
 #ifdef Q_OS_ANDROID
 #include "platform/AndroidHelpers.h"
+#elif defined(Q_OS_LINUX)
+#include "platform/LinuxChildEnv.h"
 #endif
 
 #include <QCoreApplication>
@@ -148,68 +150,10 @@ QString pretty_android_exception(const QString& error)
     return LOGMSG("Failed to run the launch command: %1");
 }
 #endif // Q_OS_ANDROID
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 QProcessEnvironment sanitized_child_environment(const QString& command, const QStringList& args)
 {
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    const QString appdir = env.value(QStringLiteral("APPDIR"));
-    const bool inside_appimage = env.contains(QStringLiteral("APPIMAGE")) || !appdir.isEmpty();
-
-    const QStringList drop {
-        QStringLiteral("QT_PLUGIN_PATH"),
-        QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
-        QStringLiteral("QML2_IMPORT_PATH"),
-        QStringLiteral("QT_QPA_PLATFORMTHEME"),
-        QStringLiteral("APPDIR"),
-        QStringLiteral("APPIMAGE"),
-        QStringLiteral("ARGV0"),
-        QStringLiteral("PYTHONHOME"),
-        QStringLiteral("PYTHONPATH"),
-        QStringLiteral("PERLLIB"),
-    };
-    for (const QString& key : drop)
-        env.remove(key);
-
-    if (inside_appimage) {
-        env.remove(QStringLiteral("LD_LIBRARY_PATH"));
-
-        // Strip AppDir-injected entries from LD_PRELOAD while preserving user preloads (e.g. MangoHud/GameMode).
-        if (!appdir.isEmpty() && env.contains(QStringLiteral("LD_PRELOAD"))) {
-            const QString clean_appdir = QDir::cleanPath(appdir);
-            const QStringList entries = env.value(QStringLiteral("LD_PRELOAD")).split(QRegularExpression(QStringLiteral("[:\\s]+")), Qt::SkipEmptyParts);
-            QStringList kept;
-            for (const QString& entry : entries) {
-                const QString clean_entry = QDir::cleanPath(entry);
-                if (clean_entry != clean_appdir && !clean_entry.startsWith(clean_appdir + QChar('/')))
-                    kept.append(entry);
-            }
-            if (kept.isEmpty())
-                env.remove(QStringLiteral("LD_PRELOAD"));
-            else
-                env.insert(QStringLiteral("LD_PRELOAD"), kept.join(QChar(':')));
-        }
-    }
-
-    auto looks_like_appimage = [](const QString& path_token) {
-        if (path_token.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive))
-            return true;
-        if (path_token.contains(QLatin1Char('/'))) {
-            const QString canonical = QFileInfo(path_token).canonicalFilePath();
-            if (!canonical.isEmpty() && canonical.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive))
-                return true;
-        }
-        return false;
-    };
-
-    const bool child_is_appimage = looks_like_appimage(command)
-        || std::any_of(args.cbegin(), args.cend(), looks_like_appimage);
-    // Setting APPIMAGE_EXTRACT_AND_RUN=1 when launching from inside an AppImage
-    // is harmless for non-AppImage binaries and prevents FUSE failures even for
-    // symlinked or renamed nested AppImages.
-    if (inside_appimage || child_is_appimage) {
-        env.insert(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN"), QStringLiteral("1"));
-    }
-    return env;
+    return platform::sanitized_linux_child_environment(command, args);
 }
 
 QStringList heroic_lock_dirs(const helpers::HeroicLaunchInfo& info)

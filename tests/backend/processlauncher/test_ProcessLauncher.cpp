@@ -27,6 +27,9 @@
 #include "ProcessLauncher.h"
 #include "model/gaming/Game.h"
 #include "model/gaming/GameFile.h"
+#ifdef Q_OS_LINUX
+#include "platform/LinuxChildEnv.h"
+#endif
 
 
 namespace {
@@ -67,6 +70,7 @@ private slots:
     void heroic_keeps_unrelated_profile_running();
     void heroic_closes_post_exit_singleton_instance();
     void heroic_aborts_stuck_headless_on_fatal_error();
+    void linux_child_env_sanitization();
 #endif
 };
 
@@ -622,6 +626,61 @@ void test_ProcessLauncher::heroic_aborts_stuck_headless_on_fatal_error()
     QCOMPARE(spy_ok.count(), 1);
     QCOMPARE(spy_runtime_err.count(), 1);
     QCOMPARE(spy_finished.count(), 1);
+}
+
+void test_ProcessLauncher::linux_child_env_sanitization()
+{
+    // Non-AppImage: preserve all user-configured variables intact
+    {
+        QProcessEnvironment src;
+        src.insert(QStringLiteral("LD_LIBRARY_PATH"), QStringLiteral("/opt/custom/lib"));
+        src.insert(QStringLiteral("LD_PRELOAD"), QStringLiteral("/usr/lib/libMangoHud.so"));
+        src.insert(QStringLiteral("PYTHONPATH"), QStringLiteral("/opt/custom/py"));
+        src.insert(QStringLiteral("QT_PLUGIN_PATH"), QStringLiteral("/usr/lib/qt/plugins"));
+        src.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("kde"));
+
+        const QProcessEnvironment out = platform::sanitized_linux_child_environment(
+            src, QStringLiteral("/usr/bin/retroarch"), {});
+        QCOMPARE(out.value(QStringLiteral("LD_LIBRARY_PATH")), QStringLiteral("/opt/custom/lib"));
+        QCOMPARE(out.value(QStringLiteral("LD_PRELOAD")), QStringLiteral("/usr/lib/libMangoHud.so"));
+        QCOMPARE(out.value(QStringLiteral("PYTHONPATH")), QStringLiteral("/opt/custom/py"));
+        QCOMPARE(out.value(QStringLiteral("QT_PLUGIN_PATH")), QStringLiteral("/usr/lib/qt/plugins"));
+        QCOMPARE(out.value(QStringLiteral("QT_QPA_PLATFORMTHEME")), QStringLiteral("kde"));
+        QVERIFY(!out.contains(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN")));
+
+        const QProcessEnvironment appimage_child = platform::sanitized_linux_child_environment(
+            src, QStringLiteral("/opt/Dark1HGL.AppImage"), {});
+        QCOMPARE(appimage_child.value(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN")), QStringLiteral("1"));
+    }
+
+    // Inside AppImage: strip APPDIR-prefixed entries while preserving user entries
+    {
+        QProcessEnvironment src;
+        src.insert(QStringLiteral("APPDIR"), QStringLiteral("/tmp/.mount_Chiron123"));
+        src.insert(QStringLiteral("APPIMAGE"), QStringLiteral("/opt/Chiron.AppImage"));
+        src.insert(QStringLiteral("ARGV0"), QStringLiteral("/opt/Chiron.AppImage"));
+        src.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("gtk3"));
+        src.insert(QStringLiteral("LD_LIBRARY_PATH"),
+                   QStringLiteral("/tmp/.mount_Chiron123/usr/lib:/opt/user/lib:/tmp/.mount_Chiron123/lib"));
+        src.insert(QStringLiteral("LD_PRELOAD"),
+                   QStringLiteral("/tmp/.mount_Chiron123/usr/lib/liboverride.so /usr/lib/libMangoHud.so"));
+        src.insert(QStringLiteral("PYTHONPATH"),
+                   QStringLiteral("/tmp/.mount_Chiron123/usr/lib/python3:/opt/user/py"));
+        src.insert(QStringLiteral("QT_PLUGIN_PATH"),
+                   QStringLiteral("/tmp/.mount_Chiron123/usr/plugins"));
+
+        const QProcessEnvironment out = platform::sanitized_linux_child_environment(
+            src, QStringLiteral("/usr/bin/game"), {});
+        QVERIFY(!out.contains(QStringLiteral("APPDIR")));
+        QVERIFY(!out.contains(QStringLiteral("APPIMAGE")));
+        QVERIFY(!out.contains(QStringLiteral("ARGV0")));
+        QVERIFY(!out.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")));
+        QCOMPARE(out.value(QStringLiteral("LD_LIBRARY_PATH")), QStringLiteral("/opt/user/lib"));
+        QCOMPARE(out.value(QStringLiteral("LD_PRELOAD")), QStringLiteral("/usr/lib/libMangoHud.so"));
+        QCOMPARE(out.value(QStringLiteral("PYTHONPATH")), QStringLiteral("/opt/user/py"));
+        QVERIFY(!out.contains(QStringLiteral("QT_PLUGIN_PATH")));
+        QCOMPARE(out.value(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN")), QStringLiteral("1"));
+    }
 }
 #endif
 

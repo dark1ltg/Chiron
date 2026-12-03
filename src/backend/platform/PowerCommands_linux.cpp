@@ -17,40 +17,17 @@
 
 #include "PowerCommands.h"
 
+#include "LinuxChildEnv.h"
 #include "Log.h"
 
 #include <QProcess>
-#include <QProcessEnvironment>
 
 
 namespace {
 
 QProcessEnvironment sanitized_system_environment()
 {
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    const bool inside_appimage = env.contains(QStringLiteral("APPIMAGE"))
-        || env.contains(QStringLiteral("APPDIR"));
-
-    const QStringList drop {
-        QStringLiteral("QT_PLUGIN_PATH"),
-        QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
-        QStringLiteral("QML2_IMPORT_PATH"),
-        QStringLiteral("QT_QPA_PLATFORMTHEME"),
-        QStringLiteral("APPDIR"),
-        QStringLiteral("APPIMAGE"),
-        QStringLiteral("ARGV0"),
-        QStringLiteral("PYTHONHOME"),
-        QStringLiteral("PYTHONPATH"),
-        QStringLiteral("PERLLIB"),
-    };
-    for (const QString& key : drop)
-        env.remove(key);
-
-    if (inside_appimage) {
-        env.remove(QStringLiteral("LD_LIBRARY_PATH"));
-        env.remove(QStringLiteral("LD_PRELOAD"));
-    }
-    return env;
+    return platform::sanitized_linux_child_environment();
 }
 
 bool start_detached_system_command(const QString& program, const QStringList& args)

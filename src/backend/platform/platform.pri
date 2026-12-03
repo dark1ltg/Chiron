@@ -11,7 +11,12 @@ win32 {
 }
 else:unix:!android {
     macx: SOURCES += $$PWD/PowerCommands_mac.cpp
-    else: SOURCES += $$PWD/PowerCommands_linux.cpp
+    else {
+        HEADERS += $$PWD/LinuxChildEnv.h
+        SOURCES += \
+            $$PWD/LinuxChildEnv.cpp \
+            $$PWD/PowerCommands_linux.cpp
+    }
 }
 else {
     SOURCES += $$PWD/PowerCommands_unimpl.cpp
