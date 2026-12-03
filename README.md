@@ -33,7 +33,10 @@ chmod +x Chiron-*-x86_64.AppImage
 
 Grab the latest AppImage from [Releases](https://github.com/dark1ltg/Chiron/releases/latest). Every release also includes the full source code.
 
-## Your GOG games
+<details>
+<summary><strong>Technical details</strong> (settings, themes, building from source)</summary>
+
+### GOG settings
 
 Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically. If you keep your games somewhere unusual, or want to choose a specific Heroic or Dark1HGL for launching, add this to `~/.config/chiron/settings.txt`:
 
@@ -42,7 +45,7 @@ providers.gog.directories: /path/to/extra/gog/root
 providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 ```
 
-## Change the look with themes
+### Installing themes
 
 Chiron comes with a clean grid theme, and you can add more:
 
@@ -58,7 +61,7 @@ mkdir -p ~/.config/chiron/themes
 ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTheme
 ```
 
-## For developers
+### Building from source
 
 Chiron is open source and built with Qt 5.15, SDL2, and CMake.
 
@@ -75,6 +78,8 @@ VERSION=0.2.11 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.11-x86_64.App
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
+
+</details>
 
 ## About
 
