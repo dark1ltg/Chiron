@@ -99,7 +99,7 @@ Window {
             onApiThemePathChanged: themeLoadFailed = false
 
             Keys.onPressed: {
-                if (api.keys.isCancel(event) || api.keys.isMenu(event)) {
+                if ((api.keys.isCancel(event) || api.keys.isMenu(event)) && !event.isAutoRepeat) {
                     event.accepted = true;
                     mainMenu.focus = true;
                 }

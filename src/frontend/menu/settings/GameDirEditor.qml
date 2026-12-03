@@ -145,6 +145,7 @@ FocusScope {
                     KeyNavigation.right: buttonAdd
 
                     onModelChanged: {
+                        root.selectedIndices = [];
                         if (isComplete)
                             root.mSettingsChanged = true;
                     }
@@ -225,6 +226,7 @@ FocusScope {
 
         onCancel: list.focus = true
         onPick: {
+            root.selectedIndices = [];
             Internal.settings.addGameDir(dir_path);
             list.focus = true;
         }

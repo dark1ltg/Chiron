@@ -32,7 +32,7 @@ FocusScope {
     signal cancel()
 
     anchors.fill: parent
-    enabled: activeFocus
+    enabled: focus
     visible: shade.opacity > 0
 
     onActiveFocusChanged: {

@@ -27,7 +27,9 @@ import Qt.labs.qmlmodels 1.0
 FocusScope {
     id: root
 
-    readonly property var currentPad: gamepadView.model.get(gamepadView.currentIndex)
+    readonly property var currentPad: gamepadView.count > 0 && gamepadView.currentIndex >= 0
+        ? gamepadView.model.get(gamepadView.currentIndex)
+        : null
     readonly property url listArrow: "qrc:/frontend/assets/gamepad/list-arrow.png"
 
     signal close

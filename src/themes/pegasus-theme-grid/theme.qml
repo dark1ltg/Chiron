@@ -118,7 +118,7 @@ FocusScope {
         filters: [
             RegExpFilter {
                 roleName: "title"
-                pattern: filter.withTitle
+                pattern: filter.withTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
                 caseSensitivity: Qt.CaseInsensitive
                 enabled: filter.withTitle
             },
@@ -136,34 +136,37 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        const last_collection = api.memory.get('collection');
-        if (!last_collection)
-            return;
+        try {
+            const last_collection = api.memory.get('collection');
+            if (!last_collection)
+                return;
 
-        const last_coll_idx = api
-            .collections
-            .toVarArray()
-            .findIndex(c => c.name === last_collection);
-        if (last_coll_idx < 0)
-            return;
+            const last_coll_idx = api
+                .collections
+                .toVarArray()
+                .findIndex(c => c.name === last_collection);
+            if (last_coll_idx < 0)
+                return;
 
-        topbar.currentIndex = last_coll_idx;
+            topbar.currentIndex = last_coll_idx;
 
-        const last_game = api.memory.get('game');
-        if (!last_game)
-            return;
+            const last_game = api.memory.get('game');
+            if (!last_game)
+                return;
 
-        const last_game_idx = api
-            .collections
-            .get(last_coll_idx)
-            .games
-            .toVarArray()
-            .findIndex(g => g.title === last_game);
-        if (last_game_idx < 0)
-            return;
+            const last_game_idx = api
+                .collections
+                .get(last_coll_idx)
+                .games
+                .toVarArray()
+                .findIndex(g => g.title === last_game);
+            if (last_game_idx < 0)
+                return;
 
-        gamegrid.currentIndex = last_game_idx;
-        gamegrid.memoryLoaded = true;
+            gamegrid.currentIndex = last_game_idx;
+        } finally {
+            gamegrid.memoryLoaded = true;
+        }
     }
 
     function launchGame() {

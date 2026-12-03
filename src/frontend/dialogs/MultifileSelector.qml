@@ -31,7 +31,7 @@ FocusScope {
 
     focus: true
     anchors.fill: parent
-    enabled: activeFocus
+    enabled: focus
     visible: shade.opacity > 0
 
     onActiveFocusChanged: state = activeFocus ? "open" : ""
