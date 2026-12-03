@@ -19,6 +19,7 @@
 
 #include "CliArgs.h"
 #include "Paths.h"
+#include "model/internal/GamepadAxisNavigation.h"
 #include "model/internal/GamepadButtonNavigation.h"
 #include "model/internal/GamepadManagerSDL2.h"
 
@@ -39,6 +40,7 @@ private slots:
     void update_mapping_replaces_split_axis_and_inverted_conflict();
     void user_config_overrides_system_config();
     void stop_all_releases_held_buttons();
+    void dual_stick_axis_navigation_independent_sources();
 };
 
 void test_SdlGamepad::inits()
@@ -191,6 +193,68 @@ void test_SdlGamepad::stop_all_releases_held_buttons()
     nav.stopAll();
     QCoreApplication::processEvents();
     QCOMPARE(recorder.events.size(), 2);
+}
+
+void test_SdlGamepad::dual_stick_axis_navigation_independent_sources()
+{
+    struct KeyRecorder : public QObject {
+        QList<QPair<QEvent::Type, int>> events;
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+                auto* const key_ev = static_cast<QKeyEvent*>(event);
+                events.append({ event->type(), key_ev->key() });
+            }
+            return false;
+        }
+    };
+
+    QWindow win;
+    win.resize(100, 100);
+    win.show();
+    win.requestActivate();
+    if (!QTest::qWaitForWindowActive(&win, 1000) || !QGuiApplication::focusWindow())
+        QSKIP("No focus window available in this QPA environment");
+
+    KeyRecorder recorder;
+    QGuiApplication::focusWindow()->installEventFilter(&recorder);
+
+    GamepadAxisNavigation axis_nav;
+    GamepadButtonNavigation btn_nav;
+    QObject::connect(&axis_nav, &GamepadAxisNavigation::buttonChanged,
+                     &btn_nav, &GamepadButtonNavigation::onAxisButtonChanged);
+
+    // Push both left and right sticks to LEFT (-1.0)
+    axis_nav.onAxisEvent(1, GamepadAxis::LEFTX, -1.0);
+    axis_nav.onAxisEvent(1, GamepadAxis::RIGHTX, -1.0);
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 1);
+    QCOMPARE(recorder.events.at(0).first, QEvent::KeyPress);
+    QCOMPARE(recorder.events.at(0).second, static_cast<int>(Qt::Key_Left));
+
+    // Releasing left stick must NOT release Key_Left while right stick is still held left
+    axis_nav.onAxisEvent(1, GamepadAxis::LEFTX, 0.0);
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 1);
+
+    // Releasing right stick now releases Key_Left
+    axis_nav.onAxisEvent(1, GamepadAxis::RIGHTX, 0.0);
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 2);
+    QCOMPARE(recorder.events.at(1).first, QEvent::KeyRelease);
+    QCOMPARE(recorder.events.at(1).second, static_cast<int>(Qt::Key_Left));
+
+    // Disconnecting a device while right stick is held must release Key_Right cleanly
+    axis_nav.onAxisEvent(2, GamepadAxis::RIGHTX, 1.0);
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 3);
+    QCOMPARE(recorder.events.at(2).first, QEvent::KeyPress);
+    QCOMPARE(recorder.events.at(2).second, static_cast<int>(Qt::Key_Right));
+
+    btn_nav.onDeviceDisconnected(2);
+    QCoreApplication::processEvents();
+    QCOMPARE(recorder.events.size(), 4);
+    QCOMPARE(recorder.events.at(3).first, QEvent::KeyRelease);
+    QCOMPARE(recorder.events.at(3).second, static_cast<int>(Qt::Key_Right));
 }
 
 

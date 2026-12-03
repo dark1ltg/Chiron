@@ -463,6 +463,16 @@ void GamepadManagerSDL2::load_user_gamepaddb(const QString& dir, bool store_cust
 
 void GamepadManagerSDL2::start_recording(int device_idx, GamepadButton button)
 {
+    for (auto& dev_entry : m_trigger_pressed) {
+        for (auto& trig_entry : dev_entry.second) {
+            if (trig_entry.second) {
+                trig_entry.second = false;
+                emit buttonChanged(dev_entry.first, trig_entry.first, false);
+            }
+        }
+    }
+    m_trigger_pressed.clear();
+
     m_recording.reset();
     m_recording.device = device_idx;
     m_recording.target_button = button;
@@ -470,6 +480,16 @@ void GamepadManagerSDL2::start_recording(int device_idx, GamepadButton button)
 
 void GamepadManagerSDL2::start_recording(int device_idx, GamepadAxis axis)
 {
+    for (auto& dev_entry : m_trigger_pressed) {
+        for (auto& trig_entry : dev_entry.second) {
+            if (trig_entry.second) {
+                trig_entry.second = false;
+                emit buttonChanged(dev_entry.first, trig_entry.first, false);
+            }
+        }
+    }
+    m_trigger_pressed.clear();
+
     m_recording.reset();
     m_recording.device = device_idx;
     m_recording.target_axis = axis;

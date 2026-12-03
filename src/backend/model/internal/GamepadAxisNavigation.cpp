@@ -92,7 +92,7 @@ void GamepadAxisNavigation::onDeviceDisconnected(int deviceId)
     for (const auto& entry : active_axes) {
         if (axis_zone(entry.second) != AxisZone::DEAD) {
             const GamepadButton active_btn = axis_valchange_to_button(entry.first, entry.second);
-            emit buttonChanged(deviceId, active_btn, false);
+            emit buttonChanged(deviceId, entry.first, active_btn, false);
         }
     }
 }
@@ -118,8 +118,8 @@ void GamepadAxisNavigation::onAxisEvent(int deviceId, GamepadAxis axis, double a
     const GamepadButton released_btn = reverse_button(pressed_btn);
 
     if (prev_zone != AxisZone::DEAD)
-        emit buttonChanged(deviceId, released_btn, false);
+        emit buttonChanged(deviceId, axis, released_btn, false);
 
     if (curr_zone != AxisZone::DEAD)
-        emit buttonChanged(deviceId, pressed_btn, true);
+        emit buttonChanged(deviceId, axis, pressed_btn, true);
 }

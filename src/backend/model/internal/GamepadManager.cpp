@@ -101,11 +101,19 @@ void GamepadManager::stop()
 void GamepadManager::configureButton(int deviceId, GMButton button)
 {
     Q_ASSERT(button != GMButton::Invalid);
+#ifndef Q_OS_ANDROID
+    padaxisnav.reset();
+    padbuttonnav.stopAll();
+#endif
     m_backend->start_recording(deviceId, static_cast<GamepadButton>(button));
 }
 void GamepadManager::configureAxis(int deviceId, GMAxis axis)
 {
     Q_ASSERT(axis != GMAxis::Invalid);
+#ifndef Q_OS_ANDROID
+    padaxisnav.reset();
+    padbuttonnav.stopAll();
+#endif
     m_backend->start_recording(deviceId, static_cast<GamepadAxis>(axis));
 }
 void GamepadManager::cancelConfiguration() {
@@ -126,13 +134,14 @@ QString GamepadManager::mappingForButton(int deviceId, model::GamepadManager::GM
 
 void GamepadManager::bkOnConnected(int device_id, QString name)
 {
-    if (name.isEmpty())
-        name = QLatin1String("generic");
-
     if (model::Gamepad* const existing = m_devices->findById(device_id)) {
-        existing->setName(std::move(name));
+        if (!name.isEmpty())
+            existing->setName(std::move(name));
         return;
     }
+
+    if (name.isEmpty())
+        name = QLatin1String("generic");
 
     m_devices->append(new Gamepad(device_id, name, m_devices));
 

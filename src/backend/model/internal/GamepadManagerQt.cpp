@@ -60,6 +60,45 @@ GamepadAxis translate_axis(QGamepadManager::GamepadAxis axis)
     }
 #undef GEN
 }
+QGamepadManager::GamepadButton to_qt_button(GamepadButton button)
+{
+#define GEN(from, to) case GamepadButton::from: return QGamepadManager::GamepadButton::Button##to
+    switch (button) {
+        GEN(UP, Up);
+        GEN(DOWN, Down);
+        GEN(LEFT, Left);
+        GEN(RIGHT, Right);
+        GEN(SOUTH, A);
+        GEN(EAST, B);
+        GEN(WEST, X);
+        GEN(NORTH, Y);
+        GEN(L1, L1);
+        GEN(L2, L2);
+        GEN(L3, L3);
+        GEN(R1, R1);
+        GEN(R2, R2);
+        GEN(R3, R3);
+        GEN(SELECT, Select);
+        GEN(START, Start);
+        GEN(GUIDE, Guide);
+        default:
+            return QGamepadManager::ButtonInvalid;
+    }
+#undef GEN
+}
+QGamepadManager::GamepadAxis to_qt_axis(GamepadAxis axis)
+{
+#define GEN(from, to) case GamepadAxis::from: return QGamepadManager::GamepadAxis::Axis##to
+    switch (axis) {
+        GEN(LEFTX, LeftX);
+        GEN(LEFTY, LeftY);
+        GEN(RIGHTX, RightX);
+        GEN(RIGHTY, RightY);
+        default:
+            return QGamepadManager::AxisInvalid;
+    }
+#undef GEN
+}
 } // namespace
 
 
@@ -88,7 +127,7 @@ GamepadManagerQt::GamepadManagerQt(QObject* parent)
     connect(QGamepadManager::instance(), &QGamepadManager::buttonConfigured,
             this, &GamepadManagerQt::fwd_button_cfg);
     connect(QGamepadManager::instance(), &QGamepadManager::configurationCanceled,
-            this, &GamepadManagerQt::configurationCanceled);
+            this, &GamepadManagerQt::fwd_cfg_canceled);
 
 #ifdef Q_OS_ANDROID
     #define SET_GAMEPAD_KEY(fnName, enumName) \
@@ -119,7 +158,62 @@ void GamepadManagerQt::start(const backend::CliArgs&)
 
 void GamepadManagerQt::stop()
 {
+    cancel_recording();
     m_active = false;
+}
+
+void GamepadManagerQt::start_recording(int device_id, GamepadButton button)
+{
+    cancel_recording();
+    const QGamepadManager::GamepadButton qt_btn = to_qt_button(button);
+    if (qt_btn == QGamepadManager::ButtonInvalid) {
+        emit configurationCanceled(device_id);
+        return;
+    }
+    m_recording_device = device_id;
+    m_recording_button = qt_btn;
+    m_recording_axis = QGamepadManager::AxisInvalid;
+    if (!QGamepadManager::instance()->configureButton(device_id, qt_btn)) {
+        m_recording_device = -1;
+        m_recording_button = QGamepadManager::ButtonInvalid;
+        emit configurationCanceled(device_id);
+    }
+}
+
+void GamepadManagerQt::start_recording(int device_id, GamepadAxis axis)
+{
+    cancel_recording();
+    const QGamepadManager::GamepadAxis qt_axis = to_qt_axis(axis);
+    if (qt_axis == QGamepadManager::AxisInvalid) {
+        emit configurationCanceled(device_id);
+        return;
+    }
+    m_recording_device = device_id;
+    m_recording_button = QGamepadManager::ButtonInvalid;
+    m_recording_axis = qt_axis;
+    if (!QGamepadManager::instance()->configureAxis(device_id, qt_axis)) {
+        m_recording_device = -1;
+        m_recording_axis = QGamepadManager::AxisInvalid;
+        emit configurationCanceled(device_id);
+    }
+}
+
+void GamepadManagerQt::cancel_recording()
+{
+    if (m_recording_button != QGamepadManager::ButtonInvalid) {
+        const int dev = m_recording_device;
+        const auto btn = m_recording_button;
+        m_recording_device = -1;
+        m_recording_button = QGamepadManager::ButtonInvalid;
+        QGamepadManager::instance()->cancelConfigureButton(dev, btn);
+    }
+    else if (m_recording_axis != QGamepadManager::AxisInvalid) {
+        const int dev = m_recording_device;
+        const auto axis = m_recording_axis;
+        m_recording_device = -1;
+        m_recording_axis = QGamepadManager::AxisInvalid;
+        QGamepadManager::instance()->cancelConfigureAxis(dev, axis);
+    }
 }
 
 void GamepadManagerQt::fwd_connection(int device_id)
@@ -150,6 +244,8 @@ void GamepadManagerQt::fwd_axis_event(int device_id, QGamepadManager::GamepadAxi
 
 void GamepadManagerQt::fwd_button_cfg(int device_id, QGamepadManager::GamepadButton button)
 {
+    m_recording_device = -1;
+    m_recording_button = QGamepadManager::ButtonInvalid;
     if (!m_active)
         return;
     emit buttonConfigured(device_id, translate_button(button));
@@ -157,9 +253,21 @@ void GamepadManagerQt::fwd_button_cfg(int device_id, QGamepadManager::GamepadBut
 
 void GamepadManagerQt::fwd_axis_cfg(int device_id, QGamepadManager::GamepadAxis axis)
 {
+    m_recording_device = -1;
+    m_recording_axis = QGamepadManager::AxisInvalid;
     if (!m_active)
         return;
     emit axisConfigured(device_id, translate_axis(axis));
+}
+
+void GamepadManagerQt::fwd_cfg_canceled(int device_id)
+{
+    m_recording_device = -1;
+    m_recording_button = QGamepadManager::ButtonInvalid;
+    m_recording_axis = QGamepadManager::AxisInvalid;
+    if (!m_active)
+        return;
+    emit configurationCanceled(device_id);
 }
 
 } // namespace model

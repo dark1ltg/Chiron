@@ -28,9 +28,10 @@ namespace {
 static constexpr int KEYDELAY_FIRST = 500;
 static constexpr int KEYDELAY_REPEAT = 50;
 
-uint64_t make_source_key(int deviceId, bool is_axis)
+uint64_t make_source_key(int deviceId, GamepadAxis axis)
 {
-    return (static_cast<uint64_t>(static_cast<uint32_t>(deviceId)) << 1) | (is_axis ? 1u : 0u);
+    return (static_cast<uint64_t>(static_cast<uint32_t>(deviceId)) << 8)
+        | static_cast<uint64_t>(static_cast<unsigned char>(axis));
 }
 
 void emit_key(Qt::Key key, QEvent::Type event_type, bool autorep)
@@ -96,21 +97,21 @@ GamepadButtonNavigation::GamepadButtonNavigation(QObject* parent)
 
 void GamepadButtonNavigation::onButtonChanged(int deviceId, GamepadButton button, bool pressed)
 {
-    handleStateChange(deviceId, false, button, pressed);
+    handleStateChange(deviceId, GamepadAxis::INVALID, button, pressed);
 }
 
-void GamepadButtonNavigation::onAxisButtonChanged(int deviceId, GamepadButton button, bool pressed)
+void GamepadButtonNavigation::onAxisButtonChanged(int deviceId, GamepadAxis axis, GamepadButton button, bool pressed)
 {
-    handleStateChange(deviceId, true, button, pressed);
+    handleStateChange(deviceId, axis, button, pressed);
 }
 
-void GamepadButtonNavigation::handleStateChange(int deviceId, bool is_axis, GamepadButton button, bool pressed)
+void GamepadButtonNavigation::handleStateChange(int deviceId, GamepadAxis axis, GamepadButton button, bool pressed)
 {
     const auto it = m_timers.find(button);
     if (it == m_timers.cend())
         return;
 
-    const uint64_t source_key = make_source_key(deviceId, is_axis);
+    const uint64_t source_key = make_source_key(deviceId, axis);
     QSet<uint64_t>& sources = m_pressed_sources[button];
 
     if (pressed) {
@@ -136,14 +137,21 @@ void GamepadButtonNavigation::handleStateChange(int deviceId, bool is_axis, Game
 
 void GamepadButtonNavigation::onDeviceDisconnected(int deviceId)
 {
-    const uint64_t btn_source = make_source_key(deviceId, false);
-    const uint64_t axis_source = make_source_key(deviceId, true);
+    const uint32_t target_device = static_cast<uint32_t>(deviceId);
 
     std::vector<GamepadButton> released_buttons;
     for (auto& pair : m_pressed_sources) {
-        const bool removed_btn = pair.second.remove(btn_source);
-        const bool removed_axis = pair.second.remove(axis_source);
-        if ((removed_btn || removed_axis) && pair.second.isEmpty()) {
+        bool removed_any = false;
+        for (auto it = pair.second.begin(); it != pair.second.end(); ) {
+            if (static_cast<uint32_t>((*it) >> 8) == target_device) {
+                it = pair.second.erase(it);
+                removed_any = true;
+            }
+            else {
+                ++it;
+            }
+        }
+        if (removed_any && pair.second.isEmpty()) {
             const auto timer_it = m_timers.find(pair.first);
             if (timer_it != m_timers.cend())
                 timer_it->second->stop();

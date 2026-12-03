@@ -34,6 +34,10 @@ public:
     void start(const backend::CliArgs&) final;
     void stop() final;
 
+    void start_recording(int, GamepadButton) final;
+    void start_recording(int, GamepadAxis) final;
+    void cancel_recording() final;
+
 private slots:
     void fwd_connection(int);
     void fwd_button_press(int, QGamepadManager::GamepadButton);
@@ -41,9 +45,13 @@ private slots:
     void fwd_axis_event(int, QGamepadManager::GamepadAxis, double);
     void fwd_button_cfg(int, QGamepadManager::GamepadButton);
     void fwd_axis_cfg(int, QGamepadManager::GamepadAxis);
+    void fwd_cfg_canceled(int);
 
 private:
     bool m_active = false;
+    int m_recording_device = -1;
+    QGamepadManager::GamepadButton m_recording_button = QGamepadManager::ButtonInvalid;
+    QGamepadManager::GamepadAxis m_recording_axis = QGamepadManager::AxisInvalid;
 #ifdef Q_OS_ANDROID
     QGamepadKeyNavigation padkeynav;
 #endif

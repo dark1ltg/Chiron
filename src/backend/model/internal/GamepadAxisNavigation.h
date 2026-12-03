@@ -36,7 +36,7 @@ public slots:
     void onDeviceDisconnected(int deviceId);
 
 signals:
-    void buttonChanged(int deviceId, GamepadButton button, bool pressed);
+    void buttonChanged(int deviceId, GamepadAxis axis, GamepadButton button, bool pressed);
 
 private:
     using DeviceAxes = HashMap<GamepadAxis, double, EnumHash>;

@@ -35,12 +35,12 @@ public:
 
 public slots:
     void onButtonChanged(int deviceId, GamepadButton button, bool pressed);
-    void onAxisButtonChanged(int deviceId, GamepadButton button, bool pressed);
+    void onAxisButtonChanged(int deviceId, GamepadAxis axis, GamepadButton button, bool pressed);
     void onDeviceDisconnected(int deviceId);
     void stopAll();
 
 private:
-    void handleStateChange(int deviceId, bool is_axis, GamepadButton button, bool pressed);
+    void handleStateChange(int deviceId, GamepadAxis axis, GamepadButton button, bool pressed);
 
     const HashMap<GamepadButton, QTimer* const, EnumHash> m_timers;
     const HashMap<GamepadButton, Qt::Key, EnumHash> m_keys;
