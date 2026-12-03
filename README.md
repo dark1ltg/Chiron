@@ -1,10 +1,10 @@
 # Chiron
 
-**Chiron is a Linux game library frontend.** Browse your collection and launch emulators, native games, and GOG titles—including Windows/Proton installs from Heroic or Dark1HGL—from one AppImage.
+**All your games, one beautiful library, one click away.**
 
-[Download](https://github.com/dark1ltg/Chiron/releases/latest) · [Changelog](CHANGELOG.md)
+Chiron brings your emulators, Steam games, Lutris games, and GOG collection together in a single couch-friendly launcher for Linux. Pick up a controller, scroll through your library, and play. No juggling launchers, no hunting for install folders.
 
-A focused GPLv3 fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend). Themes stay compatible; Chiron ships a **Linux x86_64 AppImage** alongside full source archives, with GOG discovery and launch tuned for Heroic / Dark1HGL installs.
+[Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
 
 ## Screenshots
 
@@ -14,65 +14,53 @@ A focused GPLv3 fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-fr
 
 ![Collection bar](etc/promo/screenshot-collections.png)
 
-## Highlights
+## Why Chiron
 
-- Couch-friendly library UI with [Pegasus-compatible themes](https://pegasus-frontend.org/themes/) and SDL2 gamepad navigation
-- Multi-source libraries: Emulators (Pegasus metadata/media, EmulationStation, Logiqx, LaunchBox, Playnite), Steam (including Flatpak Steam), Lutris, and GOG
-- GOG via Heroic / Dark1HGL (any install path, including Proton) plus native `~/GOG Games`
-- Cached game index that is fingerprinted before each scan (so edits made mid-scan are never missed), SQLite playtime tracking with retry on write failure, and atomic favorites persistence that keeps entries for games that are temporarily missing
-- Launched games, hook scripts, and power commands get a clean environment: inside the AppImage only Chiron's own `APPDIR` entries are removed from `LD_LIBRARY_PATH`, `LD_PRELOAD`, and similar variables, so your own preloads (MangoHud, GameMode) still apply
-- Default grid theme is vendored in `src/themes/pegasus-theme-grid`
-- Config under `~/.config/chiron` and cache under `~/.cache/chiron`
+- **One library for everything.** Retro emulators, Steam (including Flatpak Steam), Lutris, and GOG all show up side by side, with box art, descriptions, and videos when you have them.
+- **Made for the big screen.** Navigate the whole thing with a gamepad or keyboard. Remap any button to suit you.
+- **GOG that just works.** Chiron finds your GOG games whether they were installed natively or through Heroic or Dark1HGL, and launches them straight into the game without opening a launcher window. Your favorites and play time follow the game, no matter how it was installed.
+- **Always up to date.** Chiron notices when your games or settings change and refreshes your library on its own. Favorites for games on a drive that is not plugged in are kept safe until it comes back.
+- **Tracks your play time.** See how long you have spent in every game, and what you played last.
+- **Make it yours.** Chiron works with the huge catalog of community [Pegasus themes](https://pegasus-frontend.org/themes/), so you can change the whole look in a minute.
+- **Nothing to install.** Download one file, make it executable, and run it. Your settings live in `~/.config/chiron`, and Chiron stays out of the rest of your system.
 
-## Install
+## Get started
 
 ```sh
 chmod +x Chiron-*-x86_64.AppImage
 ./Chiron-*-x86_64.AppImage
 ```
 
-Grab the latest AppImage or bundled source tarball (`Chiron-*-source.tar.gz`, with submodules included) from [Releases](https://github.com/dark1ltg/Chiron/releases/latest).
+Grab the latest AppImage from [Releases](https://github.com/dark1ltg/Chiron/releases/latest). Every release also includes the full source code.
 
-## GOG
+## Your GOG games
 
-Reads `~/GOG Games` (native installs that carry a GOG ID keep the same `gog:<id>` identity as their Heroic/Dark1HGL counterpart, so favorites and playtime carry over) and Heroic/Dark1HGL `gog_store/installed.json`, then launches headlessly with `heroic://launch/gog/<appName>?gui=false` while pinning Electron's `--user-data-dir` to the matching config folder and stripping Chiron AppImage environment overrides. Save-syncs and downloads that Heroic/Dark1HGL (including Flatpak Heroic) has in flight are allowed to finish before it is terminated. Chiron automatically prefers the newest **Dark1HGL AppImage** (for example `Heroic-*-gog.*.AppImage` or `dark1hgl*.AppImage` in `~/Applications`, `~/AppImages`, `~/Downloads`, `~/Games`, or `.desktop` entries) over a system-packaged Heroic, and automatically invalidates its game cache when Chiron, `settings.txt`, Heroic/Dark1HGL configs, or Steam/Lutris/EmulationStation metadata files change. Set a path explicitly in `~/.config/chiron/settings.txt` if needed:
+Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically. If you keep your games somewhere unusual, or want to choose a specific Heroic or Dark1HGL for launching, add this to `~/.config/chiron/settings.txt`:
 
 ```
 providers.gog.directories: /path/to/extra/gog/root
 providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 ```
 
-## Themes (Pegasus-compatible)
+## Change the look with themes
 
-The AppImage is read-only — do **not** put themes inside it, and do **not** use `~/.config/pegasus-frontend/…` (that’s upstream). Chiron loads themes from:
+Chiron comes with a clean grid theme, and you can add more:
 
-```text
-~/.config/chiron/themes/<ThemeName>/
-├── theme.cfg
-└── theme.qml
-```
+1. Download a theme from [pegasus-frontend.org/themes](https://pegasus-frontend.org/themes/)
+2. Extract it so `theme.qml` sits directly inside its own folder
+3. Move that folder into `~/.config/chiron/themes/`
+4. Restart Chiron and choose it under **Settings → Theme**
 
-1. Download a [Pegasus theme](https://pegasus-frontend.org/themes/)
-2. Extract so `theme.qml` sits directly in that theme folder (no extra nesting)
-3. `mkdir -p ~/.config/chiron/themes && mv /path/to/ThemeName ~/.config/chiron/themes/`
-4. Restart Chiron → **Settings → Theme** → select it
-
-Already have Pegasus themes installed? Symlink instead of copying:
+Already use Pegasus themes? Link them instead of copying:
 
 ```sh
 mkdir -p ~/.config/chiron/themes
 ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTheme
 ```
 
-## Build
+## For developers
 
-Build the Linux x86_64 AppImage (uses the static Qt 5.15 / SDL2 toolchain):
-
-```sh
-VERSION=0.2.11 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.11-x86_64.AppImage
-```
-
-Build and test from source (Qt 5.15+, SDL2, CMake, Ninja/Make):
+Chiron is open source and built with Qt 5.15, SDL2, and CMake.
 
 ```sh
 git submodule update --init --recursive
@@ -80,10 +68,14 @@ cmake -B build && cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-If building from a release `Chiron-*-source.tar.gz` archive, all submodules are already bundled—skip `git submodule update`.
+To build the AppImage yourself:
 
-CI builds both `Chiron-<version>-x86_64.AppImage` and `Chiron-<version>-source.tar.gz` and publishes them to GitHub Releases on `.github/release-request` updates, tag push (`v*`), or `workflow_dispatch` via [`.github/workflows/release-appimage.yml`](.github/workflows/release-appimage.yml).
+```sh
+VERSION=0.2.11 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.11-x86_64.AppImage
+```
 
-## License
+If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
 
-GPLv3 — see [LICENSE.md](LICENSE.md). Not affiliated with Pegasus Frontend or GOG.
+## About
+
+Chiron is a Linux-focused fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend), released under the GPLv3 ([LICENSE.md](LICENSE.md)). Not affiliated with Pegasus Frontend or GOG.

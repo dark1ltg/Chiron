@@ -11,7 +11,7 @@ Full-codebase bug-hunt release: stability and correctness fixes across the core 
 - **Cleaner environment for launched programs**: Outside an AppImage your own `LD_LIBRARY_PATH`, `LD_PRELOAD` (MangoHud, GameMode), `QT_*`, and `PYTHON*` settings are passed through untouched; inside the AppImage only Chiron’s own `APPDIR` entries are removed, for games, hook scripts, and power commands alike.
 - **Gamepad input**: Stable SDL2 controller IDs, user mappings override system ones, held directions and triggers are released when you start remapping a button or disconnect a pad, and holding both sticks in the same direction no longer cancels early when you release one. The Qt backend can now record and cancel mappings and keeps the controller’s real name.
 - **Frontend and default theme**: Fixed dialogs that could not take focus, key auto-repeat firing menu/accept actions repeatedly, stale selections in the game-directory and gamepad editors, special characters in the title filter, and many null-guard and focus-trap edge cases. The default grid theme is now part of the Chiron source tree.
-- **Core and providers**: Fixes for launch error handling, symlink-cycle scan hangs, scan cancellation, command quoting, atomic settings/memory saves, and many EmulationStation, Pegasus, Playnite, LaunchBox, Logiqx, and Android metadata edge cases.
+- **Core and providers**: Fixes for launch error handling, symlink-cycle scan hangs, scan cancellation, command quoting, atomic settings/memory saves, and many EmulationStation, Pegasus, Playnite, LaunchBox, Logiqx metadata edge cases.
 
 ### Downloads
 
