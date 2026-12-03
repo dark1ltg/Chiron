@@ -51,6 +51,7 @@ private slots:
     void write();
     void rewrite_empty();
     void read();
+    void preserves_unmatched_entries_on_write();
 };
 
 
@@ -173,6 +174,59 @@ void test_FavoriteDB::read()
     QCOMPARE(games[1]->isFavorite(), false);
     QCOMPARE(games[2]->isFavorite(), true);
     QCOMPARE(games[3]->isFavorite(), true);
+}
+
+void test_FavoriteDB::preserves_unmatched_entries_on_write()
+{
+    providers::SearchContext sctx;
+    create_dummy_data(sctx);
+
+    QTemporaryFile tmp_file;
+    tmp_file.setAutoRemove(false);
+    QVERIFY(tmp_file.open());
+    {
+        QTextStream tmp_stream(&tmp_file);
+        tmp_stream << QStringLiteral("# Existing favorites") << Qt::endl;
+        tmp_stream << QStringLiteral(":/coll1dummy2") << Qt::endl;
+        tmp_stream << QStringLiteral(":/unmounted/drive/absent.iso") << Qt::endl;
+        tmp_stream << QStringLiteral("gog:999999") << Qt::endl;
+    }
+    const QString db_path = tmp_file.fileName();
+    tmp_file.close();
+
+    providers::favorites::Favorites favorite_db(db_path);
+    favorite_db.run(sctx);
+    model::Game* const steam_game = sctx.game_by_uri(QStringLiteral("steam:1337"));
+    QVERIFY(steam_game != nullptr);
+    const auto [collections, games] = sctx.finalize(this->thread());
+
+    QSignalSpy spy_end(&favorite_db, &providers::favorites::Favorites::finishedWriting);
+    QVERIFY(spy_end.isValid());
+
+    // Toggle another game's favorite status; absent entries must survive the rewrite
+    steam_game->setFavorite(true);
+    favorite_db.onGameFavoriteChanged(games);
+    QVERIFY(spy_end.count() || spy_end.wait());
+
+    QFile db_file(db_path);
+    QVERIFY(db_file.open(QFile::ReadOnly | QFile::Text));
+    QTextStream db_stream(&db_file);
+    QStringList found_items;
+    QString line;
+    while (db_stream.readLineInto(&line)) {
+        if (!line.startsWith('#'))
+            found_items << line;
+    }
+    QFile::remove(db_path);
+
+    QVERIFY(found_items.contains(QStringLiteral(":/coll1dummy2")));
+    QVERIFY(found_items.contains(QStringLiteral("steam:1337")));
+    QVERIFY(found_items.contains(QStringLiteral(":/unmounted/drive/absent.iso")));
+    QVERIFY(found_items.contains(QStringLiteral("gog:999999")));
+    QCOMPARE(found_items.count(), 4);
+
+    qDeleteAll(games);
+    qDeleteAll(collections);
 }
 
 

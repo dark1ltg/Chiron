@@ -33,21 +33,24 @@ class SearchContext;
 
 class GameDataCache {
 public:
+    static QString buildFingerprint(
+        const providers::SearchContext&,
+        const std::vector<providers::Provider*>&);
+
     static bool load(
         providers::SearchContext&,
-        const std::vector<providers::Provider*>&);
+        const std::vector<providers::Provider*>&,
+        const QString& fingerprint = QString());
 
     static void save(
         const providers::SearchContext&,
         const std::vector<providers::Provider*>&,
         const std::vector<model::Collection*>&,
-        const std::vector<model::Game*>&);
+        const std::vector<model::Game*>&,
+        const QString& fingerprint = QString());
 
     static void clear();
 
 private:
     static QString cacheFilePath();
-    static QString buildFingerprint(
-        const providers::SearchContext&,
-        const std::vector<providers::Provider*>&);
 };

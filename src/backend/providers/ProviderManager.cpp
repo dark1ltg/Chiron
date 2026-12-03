@@ -95,8 +95,9 @@ void ProviderManager::run(const bool force_refresh)
         run_timer.start();
 
         const std::vector<ProviderPtr> providers = enabled_providers();
+        const QString cache_fingerprint = GameDataCache::buildFingerprint(sctx, providers);
 
-        if (!force_refresh && GameDataCache::load(sctx, providers)) {
+        if (!force_refresh && GameDataCache::load(sctx, providers, cache_fingerprint)) {
             Log::info(LOGMSG("Skipping full scan due to game index cache"));
 
             for (const ProviderPtr& provider : providers) {
@@ -196,7 +197,7 @@ void ProviderManager::run(const bool force_refresh)
         std::tie(m_found_collections, m_found_games) = sctx.finalize(this);
 
         Log::info(LOGMSG("Game list post-processing took %1ms").arg(finalize_timer.elapsed()));
-        GameDataCache::save(sctx, providers, m_found_collections, m_found_games);
+        GameDataCache::save(sctx, providers, m_found_collections, m_found_games, cache_fingerprint);
         emit scanFinished();
     });
 }

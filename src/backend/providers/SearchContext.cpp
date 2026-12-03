@@ -218,14 +218,70 @@ SearchContext& SearchContext::game_add_to(model::Game& game, model::Collection& 
     return *this;
 }
 
+void SearchContext::mark_cached_favorite(const model::Game& game)
+{
+    m_cached_favorites.insert(&game);
+}
+
+bool SearchContext::is_cached_favorite(const model::Game& game) const
+{
+    return m_cached_favorites.count(&game) != 0;
+}
+
+void SearchContext::record_cached_playstats(
+    const model::GameFile& file,
+    int play_count,
+    qint64 play_time,
+    const QDateTime& last_played)
+{
+    CachedPlayStats& stats = m_cached_playstats[&file];
+    stats.play_count += play_count;
+    stats.play_time += play_time;
+    if (last_played.isValid() && (!stats.last_played.isValid() || last_played > stats.last_played))
+        stats.last_played = last_played;
+}
+
+const SearchContext::CachedPlayStats* SearchContext::cached_playstats_for(const model::GameFile* file) const
+{
+    if (!file)
+        return nullptr;
+    const auto it = m_cached_playstats.find(file);
+    return it != m_cached_playstats.cend() ? &it->second : nullptr;
+}
+
 void SearchContext::finalize_cleanup_games()
 {
-    // remove parentless games
+    // remove parentless games and purge any references to their GameFile children before deleting
+    std::unordered_set<const model::Game*> deleted_games;
     for (model::Game* const game_ptr : m_parentless_games) {
         Log::warning(LOGMSG("The game '%1' does not belong to any collections, ignored").arg(game_ptr->title()));
+        deleted_games.insert(game_ptr);
         m_game_entries.erase(game_ptr);
-        delete game_ptr;
+        m_cached_favorites.erase(game_ptr);
     }
+
+    if (!deleted_games.empty()) {
+        auto erase_map = [&deleted_games](HashMap<QString, model::GameFile*>& map) {
+            for (auto it = map.begin(); it != map.end();) {
+                if (it->second && deleted_games.count(it->second->parentGame()) != 0)
+                    it = map.erase(it);
+                else
+                    ++it;
+            }
+        };
+        erase_map(m_filepath_to_gamefile);
+        erase_map(m_uri_to_gamefile);
+        for (auto it = m_cached_playstats.begin(); it != m_cached_playstats.end();) {
+            if (it->first && deleted_games.count(it->first->parentGame()) != 0)
+                it = m_cached_playstats.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    for (model::Game* const game_ptr : m_parentless_games)
+        delete game_ptr;
+    m_parentless_games.clear();
 
     // Remove and delete entryless games
     std::vector<model::Game*> entryless_games;
@@ -238,8 +294,10 @@ void SearchContext::finalize_cleanup_games()
         VEC_REMOVE_IF(game_list, [this](model::Game* const ptr){ return m_game_entries.count(ptr) == 0; });
     }
     VEC_REMOVE_DUPLICATES(entryless_games);
-    for (model::Game* const game_ptr : entryless_games)
+    for (model::Game* const game_ptr : entryless_games) {
+        m_cached_favorites.erase(game_ptr);
         delete game_ptr;
+    }
 
     // Remove empty game lists
     std::vector<model::Collection*> empty_list_keys;

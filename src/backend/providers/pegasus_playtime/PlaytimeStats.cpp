@@ -375,18 +375,40 @@ void PlaytimeStats::start_processing()
                             }
                         }
 
-                        channel.commit();
-                        db_ok = true;
+                        db_ok = channel.commit();
+                        if (!db_ok) {
+                            channel.rollback();
+                            Log::warning(display_name(), LOGMSG("Could not commit play time changes to `%1`").arg(m_db_path));
+                        }
                     }
                 }
             }
 
-            // pick up new tasks
+            // pick up new tasks (or re-queue failed ones for the next attempt)
             QMutexLocker lock(&m_queue_guard);
+            if (!db_ok) {
+                std::vector<QueueEntry> requeued_tasks;
+                requeued_tasks.reserve(m_active_tasks.size() + m_pending_tasks.size());
+                for (auto& entry : m_active_tasks)
+                    requeued_tasks.emplace_back(std::move(entry));
+                for (auto& entry : m_pending_tasks)
+                    requeued_tasks.emplace_back(std::move(entry));
+                m_pending_tasks.swap(requeued_tasks);
+
+                std::vector<MigrationQueueEntry> requeued_migrations;
+                requeued_migrations.reserve(m_active_migrations.size() + m_pending_migrations.size());
+                for (auto& entry : m_active_migrations)
+                    requeued_migrations.emplace_back(std::move(entry));
+                for (auto& entry : m_pending_migrations)
+                    requeued_migrations.emplace_back(std::move(entry));
+                m_pending_migrations.swap(requeued_migrations);
+
+                m_active_tasks.clear();
+                m_active_migrations.clear();
+                break;
+            }
             m_active_tasks.clear();
             m_active_migrations.clear();
-            if (!db_ok)
-                break;
             m_active_tasks.swap(m_pending_tasks);
             m_active_migrations.swap(m_pending_migrations);
             if (m_active_tasks.empty() && m_active_migrations.empty())

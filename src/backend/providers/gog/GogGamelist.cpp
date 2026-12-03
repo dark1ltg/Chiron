@@ -1097,7 +1097,7 @@ HashMap<QString, model::Game*> register_game_entries(
     for (const GogEntry& gogentry : gogentries) {
         model::Game* game_ptr = nullptr;
 
-        if (is_heroic_launch(gogentry.launch_cmd) && !gogentry.id.isEmpty()) {
+        if (!gogentry.id.isEmpty()) {
             const QString gog_uri = QLatin1String("gog:") % gogentry.id;
             game_ptr = sctx.game_by_uri(gog_uri);
             model::GameFile* file_ptr = nullptr;

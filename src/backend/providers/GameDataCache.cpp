@@ -35,6 +35,7 @@
 
 #include <QCryptographicHash>
 #include <QDate>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -49,9 +50,10 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTextStream>
+#include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 7;
+constexpr int CACHE_SCHEMA_VERSION = 8;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -551,6 +553,61 @@ void add_lutris_fingerprints(QJsonArray& out)
         return;
     }
 }
+
+void add_es2_fingerprints(QJsonArray& out, const providers::Provider* const es2_provider)
+{
+    QStringList config_dirs;
+    if (es2_provider) {
+        const auto it = es2_provider->options().find(QStringLiteral("installdir"));
+        if (it != es2_provider->options().cend() && !it->second.empty() && !it->second.front().isEmpty()) {
+            const QString expanded = providers::expand_home_path(it->second.front());
+            if (!expanded.isEmpty())
+                config_dirs.append(QDir::cleanPath(expanded));
+        }
+    }
+    if (config_dirs.isEmpty()) {
+        config_dirs << (paths::homePath() + QStringLiteral("/.emulationstation"))
+                    << QStringLiteral("/etc/emulationstation");
+    }
+
+    QStringList tracked_files;
+    const QRegularExpression re_sys_path(QStringLiteral("<path>([^<]+)</path>"));
+    for (const QString& dir : qAsConst(config_dirs)) {
+        const QString systems_cfg = QDir(dir).absoluteFilePath(QStringLiteral("es_systems.cfg"));
+        if (QFileInfo::exists(systems_cfg)) {
+            tracked_files.append(systems_cfg);
+            QFile cfg_file(systems_cfg);
+            if (cfg_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                const QString xml = QString::fromUtf8(cfg_file.readAll());
+                QRegularExpressionMatchIterator mit = re_sys_path.globalMatch(xml);
+                while (mit.hasNext()) {
+                    const QString raw_sys_path = mit.next().captured(1).trimmed();
+                    const QString sys_path = providers::expand_home_path(raw_sys_path);
+                    if (sys_path.isEmpty())
+                        continue;
+                    const QString sys_gamelist = QDir(sys_path).absoluteFilePath(QStringLiteral("gamelist.xml"));
+                    if (QFileInfo::exists(sys_gamelist))
+                        tracked_files.append(sys_gamelist);
+                }
+            }
+        }
+
+        const QString gamelists_dir = QDir(dir).absoluteFilePath(QStringLiteral("gamelists"));
+        if (QFileInfo(gamelists_dir).isDir()) {
+            QDirIterator it(gamelists_dir, QDir::Dirs | QDir::NoDotAndDotDot);
+            while (it.hasNext()) {
+                const QString gl = QDir(it.next()).absoluteFilePath(QStringLiteral("gamelist.xml"));
+                if (QFileInfo::exists(gl))
+                    tracked_files.append(gl);
+            }
+        }
+    }
+
+    tracked_files.removeDuplicates();
+    tracked_files.sort();
+    for (const QString& path : qAsConst(tracked_files))
+        add_file_fingerprint(out, path);
+}
 #endif
 
 bool cached_launch_commands_valid(const QJsonArray& games)
@@ -593,6 +650,7 @@ QJsonObject collection_to_json(const model::Collection& collection)
 }
 
 QJsonObject game_to_json(
+    const providers::SearchContext& sctx,
     const model::Game& game,
     const HashMap<const model::GameFile*, QStringList>& aliases_by_file)
 {
@@ -611,6 +669,8 @@ QJsonObject game_to_json(
     obj[QStringLiteral("rating")] = game.rating();
     obj[QStringLiteral("release_date")] = game.releaseDate().toString(Qt::ISODate);
     obj[QStringLiteral("missing")] = game.isMissing();
+    if (sctx.is_cached_favorite(game))
+        obj[QStringLiteral("provider_favorite")] = true;
     obj[QStringLiteral("launch_cmd")] = game.launchCmd();
     obj[QStringLiteral("launch_workdir")] = game.launchWorkdir();
     obj[QStringLiteral("relative_basedir")] = game.launchCmdBasedir();
@@ -640,6 +700,14 @@ QJsonObject game_to_json(
             const auto alias_it = aliases_by_file.find(file);
             if (alias_it != aliases_by_file.cend() && !alias_it->second.isEmpty())
                 add_non_empty_array(file_obj, QStringLiteral("aliases"), string_list_to_json(alias_it->second));
+            if (const auto* const stats = sctx.cached_playstats_for(file)) {
+                if (stats->play_count > 0)
+                    file_obj[QStringLiteral("provider_play_count")] = stats->play_count;
+                if (stats->play_time > 0)
+                    file_obj[QStringLiteral("provider_play_time")] = static_cast<qint64>(stats->play_time);
+                if (stats->last_played.isValid())
+                    file_obj[QStringLiteral("provider_last_played")] = stats->last_played.toString(Qt::ISODate);
+            }
             files.append(file_obj);
         }
     }
@@ -688,6 +756,7 @@ QString GameDataCache::buildFingerprint(
 
 #ifdef Q_OS_LINUX
     const providers::Provider* gog_provider = nullptr;
+    const providers::Provider* es2_provider = nullptr;
     bool has_steam_provider = false;
     bool has_lutris_provider = false;
     for (const providers::Provider* provider : providers) {
@@ -699,6 +768,8 @@ QString GameDataCache::buildFingerprint(
             has_steam_provider = true;
         else if (provider->codename() == QLatin1String("lutris"))
             has_lutris_provider = true;
+        else if (provider->codename() == QLatin1String("es2"))
+            es2_provider = provider;
     }
 
     if (has_steam_provider) {
@@ -713,6 +784,13 @@ QString GameDataCache::buildFingerprint(
         add_lutris_fingerprints(lutris_files);
         if (!lutris_files.isEmpty())
             root[QStringLiteral("lutris_files")] = lutris_files;
+    }
+
+    if (es2_provider) {
+        QJsonArray es2_files;
+        add_es2_fingerprints(es2_files, es2_provider);
+        if (!es2_files.isEmpty())
+            root[QStringLiteral("es2_files")] = es2_files;
     }
 
     if (gog_provider) {
@@ -735,9 +813,12 @@ QString GameDataCache::buildFingerprint(
 
 bool GameDataCache::load(
     providers::SearchContext& sctx,
-    const std::vector<providers::Provider*>& providers)
+    const std::vector<providers::Provider*>& providers,
+    const QString& fingerprint)
 {
-    const QString expected_fingerprint = buildFingerprint(sctx, providers);
+    const QString expected_fingerprint = fingerprint.isEmpty()
+        ? buildFingerprint(sctx, providers)
+        : fingerprint;
     QFile file(cacheFilePath());
     if (!file.open(QIODevice::ReadOnly))
         return false;
@@ -804,6 +885,10 @@ bool GameDataCache::load(
         game->setRating(static_cast<float>(obj.value(QStringLiteral("rating")).toDouble(0.0)));
         game->setReleaseDate(QDate::fromString(obj.value(QStringLiteral("release_date")).toString(), Qt::ISODate));
         game->setMissing(obj.value(QStringLiteral("missing")).toBool(false));
+        if (obj.value(QStringLiteral("provider_favorite")).toBool(false)) {
+            game->setFavorite(true);
+            sctx.mark_cached_favorite(*game);
+        }
         game->setLaunchCmd(obj.value(QStringLiteral("launch_cmd")).toString());
         game->setLaunchWorkdir(obj.value(QStringLiteral("launch_workdir")).toString());
         game->setLaunchCmdBasedir(obj.value(QStringLiteral("relative_basedir")).toString());
@@ -843,6 +928,15 @@ bool GameDataCache::load(
                     if (!alias.isEmpty())
                         sctx.game_add_filepath_alias(*game_file, alias);
                 }
+
+                const int prov_play_count = file_obj.value(QStringLiteral("provider_play_count")).toInt(0);
+                const qint64 prov_play_time = static_cast<qint64>(file_obj.value(QStringLiteral("provider_play_time")).toDouble(0.0));
+                const QDateTime prov_last_played = QDateTime::fromString(
+                    file_obj.value(QStringLiteral("provider_last_played")).toString(), Qt::ISODate);
+                if (prov_play_count > 0 || prov_play_time > 0 || prov_last_played.isValid()) {
+                    game_file->update_playstats(prov_play_count, prov_play_time, prov_last_played);
+                    sctx.record_cached_playstats(*game_file, prov_play_count, prov_play_time, prov_last_played);
+                }
             }
         }
     }
@@ -855,7 +949,8 @@ void GameDataCache::save(
     const providers::SearchContext& sctx,
     const std::vector<providers::Provider*>& providers,
     const std::vector<model::Collection*>& collections,
-    const std::vector<model::Game*>& games)
+    const std::vector<model::Game*>& games,
+    const QString& fingerprint)
 {
     if (sctx.has_failed_downloads()) {
         Log::warning(LOGMSG("Skipping game index cache save because %1 online metadata download(s) failed; will retry on next launch")
@@ -866,7 +961,9 @@ void GameDataCache::save(
 
     QJsonObject root;
     root[QStringLiteral("schema")] = CACHE_SCHEMA_VERSION;
-    root[QStringLiteral("fingerprint")] = buildFingerprint(sctx, providers);
+    root[QStringLiteral("fingerprint")] = fingerprint.isEmpty()
+        ? buildFingerprint(sctx, providers)
+        : fingerprint;
 
     QJsonArray collection_array;
     for (const model::Collection* collection : collections) {
@@ -875,10 +972,20 @@ void GameDataCache::save(
     }
     add_non_empty_array(root, QStringLiteral("collections"), collection_array);
 
+    std::unordered_set<const model::GameFile*> live_files;
+    for (const model::Game* game : games) {
+        if (!game || !game->filesModel())
+            continue;
+        for (const model::GameFile* file : game->filesModel()->entries()) {
+            if (file)
+                live_files.insert(file);
+        }
+    }
+
     HashMap<const model::GameFile*, QStringList> aliases_by_file;
     for (const auto& entry : sctx.current_filepath_to_entry_map()) {
         const model::GameFile* const file = entry.second;
-        if (!file)
+        if (!file || live_files.count(file) == 0)
             continue;
         const QString& alias_path = entry.first;
         if (alias_path.isEmpty()
@@ -896,7 +1003,7 @@ void GameDataCache::save(
     QJsonArray game_array;
     for (const model::Game* game : games) {
         if (game)
-            game_array.append(game_to_json(*game, aliases_by_file));
+            game_array.append(game_to_json(sctx, *game, aliases_by_file));
     }
     add_non_empty_array(root, QStringLiteral("games"), game_array);
 

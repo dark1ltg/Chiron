@@ -146,7 +146,7 @@ HashMap<MetaType, QString, EnumHash> Metadata::parse_gamelist_game_node(QXmlStre
     return xml_props;
 }
 
-void Metadata::process_gamelist_xml(const QDir& xml_dir, QXmlStreamReader& xml, const providers::SearchContext& sctx) const
+void Metadata::process_gamelist_xml(const QDir& xml_dir, QXmlStreamReader& xml, providers::SearchContext& sctx) const
 {
     // find the root <gameList> element
     if (!xml.readNextStartElement()) {
@@ -192,7 +192,7 @@ void Metadata::process_gamelist_xml(const QDir& xml_dir, QXmlStreamReader& xml, 
         if (!entry_ptr)  // ie. the file was not picked up by the system's extension list
             continue;
 
-        apply_metadata(*entry_ptr, xml_dir, xml_props);
+        apply_metadata(*entry_ptr, xml_dir, xml_props, sctx);
     }
     if (xml.error()) {
         Log::warning(m_log_tag, xml.errorString());
@@ -200,7 +200,7 @@ void Metadata::process_gamelist_xml(const QDir& xml_dir, QXmlStreamReader& xml, 
     }
 }
 
-void Metadata::find_metadata_for(const SystemEntry& sysentry, const providers::SearchContext& sctx) const
+void Metadata::find_metadata_for(const SystemEntry& sysentry, providers::SearchContext& sctx) const
 {
     Q_ASSERT(!sysentry.name.isEmpty());
     Q_ASSERT(!sysentry.path.isEmpty());
@@ -229,7 +229,7 @@ void Metadata::find_metadata_for(const SystemEntry& sysentry, const providers::S
     process_gamelist_xml(xml_dir, xml, sctx);
 }
 
-void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, HashMap<MetaType, QString, EnumHash>& xml_props) const
+void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, HashMap<MetaType, QString, EnumHash>& xml_props, providers::SearchContext& sctx) const
 {
     model::Game& game = *gamefile.parentGame();
 
@@ -272,6 +272,7 @@ void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, Ha
         || favorite_val.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0
         || favorite_val.compare(QLatin1String("1")) == 0) {
         game.setFavorite(true);
+        sctx.mark_cached_favorite(game);
     }
 
     // then dates
@@ -281,8 +282,10 @@ void Metadata::apply_metadata(model::GameFile& gamefile, const QDir& xml_dir, Ha
     const QDateTime release_time(QDateTime::fromString(xml_props[MetaType::RELEASE], m_date_format));
     if (release_time.isValid())
         game.setReleaseDate(release_time.date());
-    if (play_count > 0 || last_played.isValid())
+    if (play_count > 0 || last_played.isValid()) {
         gamefile.update_playstats(play_count, 0, last_played);
+        sctx.record_cached_playstats(gamefile, play_count, 0, last_played);
+    }
 
     // then assets
     // TODO: C++17

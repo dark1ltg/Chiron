@@ -25,6 +25,7 @@
 #include "utils/SqliteDb.h"
 #include "utils/StdHelpers.h"
 
+#include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QSqlRecord>
@@ -182,6 +183,7 @@ Provider& LutrisProvider::run(SearchContext& sctx)
         : (data_locations.constFirst() + QLatin1String("/icons/hicolor/128x128/apps/lutris_"));
 
     const QLatin1String STEAM_NAME("steam");
+    QSet<QString> seen_lutris_slugs;
     while (query.next()) {
         const QString id_str = query.value(record_col_id).toString();
         const QString slug = query.value(record_col_slug).toString();
@@ -209,9 +211,15 @@ Provider& LutrisProvider::run(SearchContext& sctx)
             }
         }
 
-        QString target_uri = !steamid.isEmpty()
-            ? QLatin1String("steam:") + steamid
-            : QLatin1String("lutris:") + slug;
+        QString target_uri;
+        if (!steamid.isEmpty()) {
+            target_uri = QLatin1String("steam:") + steamid;
+        } else if (!seen_lutris_slugs.contains(slug)) {
+            seen_lutris_slugs.insert(slug);
+            target_uri = QLatin1String("lutris:") + slug;
+        } else {
+            target_uri = QLatin1String("lutris:") + slug + QLatin1Char('-') + id_str;
+        }
         model::Collection& target_collection = !steamid.isEmpty()
             ? *sctx.get_or_create_collection(QStringLiteral("Steam"))
             : lutris_collection;

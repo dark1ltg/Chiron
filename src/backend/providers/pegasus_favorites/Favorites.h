@@ -45,6 +45,7 @@ signals:
 private:
     const QString m_db_path;
 
+    QStringList m_preserved_entries;
     QStringList m_pending_task;
     QStringList m_active_task;
     QMutex m_task_guard;

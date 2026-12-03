@@ -25,6 +25,7 @@
 #include "providers/GameDataCache.h"
 #include "providers/ProviderUtils.h"
 #include "providers/SearchContext.h"
+#include "providers/es2/Es2Provider.h"
 #include "providers/gog/GogGamelist.h"
 #include "providers/gog/GogMetadata.h"
 #include "providers/gog/GogProvider.h"
@@ -56,6 +57,12 @@ private slots:
     void steam_manifest_parsing_and_stateflags();
     void steam_metadata_cache_html_mp4_and_negative();
     void gog_metadata_cache_partial_and_html();
+    void parentless_game_does_not_leave_dangling_file_in_cache_save();
+    void pre_scan_fingerprint_detects_mid_scan_change();
+    void es2_favorite_playstats_and_fingerprint_survive_cache();
+#ifdef Q_OS_LINUX
+    void native_gog_registers_gog_uri_for_heroic_favorites();
+#endif
 
 private:
     QTemporaryDir m_test_home;
@@ -891,6 +898,180 @@ void test_GameDataCache::gog_metadata_cache_partial_and_html()
     QFile::remove(api_path);
     QFile::remove(embed_path);
 }
+
+void test_GameDataCache::parentless_game_does_not_leave_dangling_file_in_cache_save()
+{
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("LiveColl"));
+    model::Game& live_game = *sctx.create_game_for(coll);
+    live_game.setTitle(QStringLiteral("Live Game"));
+    sctx.game_add_uri(live_game, QStringLiteral("test:live"));
+
+    // Create a parentless game (not attached to any collection) with filepath and URI entries.
+    // finalize() deletes it and must purge its GameFile* entries before GameDataCache::save().
+    model::Game& orphan = *sctx.create_game();
+    orphan.setTitle(QStringLiteral("Orphan Game"));
+    sctx.game_add_filepath(orphan, QStringLiteral("/tmp/orphan/game.rom"));
+    sctx.game_add_uri(orphan, QStringLiteral("test:orphan"));
+
+    const auto [collections, games] = sctx.finalize(this->thread());
+    QCOMPARE(games.size(), 1);
+    QVERIFY(sctx.game_by_uri(QStringLiteral("test:orphan")) == nullptr);
+    QVERIFY(sctx.game_by_filepath(QStringLiteral("/tmp/orphan/game.rom")) == nullptr);
+
+    const std::vector<providers::Provider*> no_providers;
+    GameDataCache::save(sctx, no_providers, collections, games);
+
+    providers::SearchContext restored(QStringList {});
+    QVERIFY(GameDataCache::load(restored, no_providers));
+    QVERIFY(restored.game_by_uri(QStringLiteral("test:live")) != nullptr);
+    QVERIFY(restored.game_by_uri(QStringLiteral("test:orphan")) == nullptr);
+
+    const auto [restored_colls, restored_games] = restored.finalize(this->thread());
+    QCOMPARE(restored_games.size(), 1);
+    QCOMPARE(restored_games.at(0)->title(), QStringLiteral("Live Game"));
+
+    qDeleteAll(restored_games);
+    qDeleteAll(restored_colls);
+    qDeleteAll(games);
+    qDeleteAll(collections);
+}
+
+void test_GameDataCache::pre_scan_fingerprint_detects_mid_scan_change()
+{
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("FPColl"));
+    model::Game& game = *sctx.create_game_for(coll);
+    game.setTitle(QStringLiteral("FP Game"));
+    sctx.game_add_uri(game, QStringLiteral("fp:1"));
+
+    const auto [collections, games] = sctx.finalize(this->thread());
+    const std::vector<providers::Provider*> no_providers;
+
+    // Saving with a pre-scan fingerprint that differs from the current fingerprint
+    // must cause the next load() to treat the cache as stale.
+    GameDataCache::save(sctx, no_providers, collections, games, QStringLiteral("stale-pre-scan-fp"));
+
+    providers::SearchContext load_sctx(QStringList {});
+    QVERIFY(!GameDataCache::load(load_sctx, no_providers));
+
+    const QString live_fp = GameDataCache::buildFingerprint(sctx, no_providers);
+    GameDataCache::save(sctx, no_providers, collections, games, live_fp);
+    QVERIFY(GameDataCache::load(load_sctx, no_providers, live_fp));
+
+    const auto [loaded_colls, loaded_games] = load_sctx.finalize(this->thread());
+    qDeleteAll(loaded_games);
+    qDeleteAll(loaded_colls);
+    qDeleteAll(games);
+    qDeleteAll(collections);
+}
+
+void test_GameDataCache::es2_favorite_playstats_and_fingerprint_survive_cache()
+{
+    const QString es_dir = QDir(paths::homePath()).filePath(QStringLiteral(".emulationstation"));
+    const QString roms_dir = QDir(paths::homePath()).filePath(QStringLiteral("es_roms_cache_test"));
+    QVERIFY(QDir().mkpath(es_dir));
+    QVERIFY(QDir().mkpath(roms_dir));
+
+    const QString systems_cfg = QDir(es_dir).filePath(QStringLiteral("es_systems.cfg"));
+    {
+        QFile f(systems_cfg);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        const QString xml = QStringLiteral(
+            "<systemList><system>"
+            "<name>snes</name><fullname>SNES</fullname>"
+            "<path>%1</path><extension>.smc</extension><command>retroarch %ROM%</command>"
+            "</system></systemList>").arg(roms_dir);
+        f.write(xml.toUtf8());
+    }
+    const QString gamelist_xml = QDir(roms_dir).filePath(QStringLiteral("gamelist.xml"));
+    {
+        QFile f(gamelist_xml);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        f.write("<gameList><game><path>./chrono.smc</path><name>Chrono Trigger</name></game></gameList>");
+    }
+
+    providers::es2::Es2Provider es2_provider;
+    const std::vector<providers::Provider*> provider_list { &es2_provider };
+
+    providers::SearchContext sctx(QStringList {});
+    const QString fp_before = GameDataCache::buildFingerprint(sctx, provider_list);
+
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("SNES"));
+    model::Game& game = *sctx.create_game_for(coll);
+    game.setTitle(QStringLiteral("Chrono Trigger"));
+    model::GameFile* const gf = sctx.game_add_filepath(game, QDir(roms_dir).filePath(QStringLiteral("chrono.smc")));
+    QVERIFY(gf != nullptr);
+
+    const QDateTime last_played = QDateTime(QDate(2026, 1, 15), QTime(12, 30, 0), Qt::UTC);
+    game.setFavorite(true);
+    sctx.mark_cached_favorite(game);
+    gf->update_playstats(4, 1800, last_played);
+    sctx.record_cached_playstats(*gf, 4, 1800, last_played);
+
+    const auto [collections, games] = sctx.finalize(this->thread());
+    GameDataCache::save(sctx, provider_list, collections, games, fp_before);
+
+    // Restoring from cache must preserve ES2 favorite and playstats
+    providers::SearchContext restored(QStringList {});
+    QVERIFY(GameDataCache::load(restored, provider_list, fp_before));
+    const auto [restored_colls, restored_games] = restored.finalize(this->thread());
+    QCOMPARE(restored_games.size(), 1);
+    QCOMPARE(restored_games.at(0)->isFavorite(), true);
+    QCOMPARE(restored_games.at(0)->playCount(), 4);
+    QCOMPARE(restored_games.at(0)->playTime(), 1800);
+    QCOMPARE(restored_games.at(0)->lastPlayed(), last_played);
+
+    // Modifying ES2 gamelist.xml must invalidate the cache fingerprint
+    {
+        QFile f(gamelist_xml);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        f.write("<gameList><game><path>./chrono.smc</path><name>Chrono Trigger Updated</name><favorite>true</favorite></game></gameList>");
+    }
+    const QString fp_after = GameDataCache::buildFingerprint(sctx, provider_list);
+    QVERIFY(fp_before != fp_after);
+
+    qDeleteAll(restored_games);
+    qDeleteAll(restored_colls);
+    qDeleteAll(games);
+    qDeleteAll(collections);
+    QFile::remove(gamelist_xml);
+    QFile::remove(systems_cfg);
+}
+
+#ifdef Q_OS_LINUX
+void test_GameDataCache::native_gog_registers_gog_uri_for_heroic_favorites()
+{
+    QTemporaryDir gog_root;
+    QVERIFY(gog_root.isValid());
+
+    const QString game_dir = QDir(gog_root.path()).filePath(QStringLiteral("NativeWithId"));
+    QVERIFY(QDir().mkpath(game_dir));
+    const QString start_sh = QDir(game_dir).filePath(QStringLiteral("start.sh"));
+    write_executable_script(start_sh);
+    {
+        QFile info(QDir(game_dir).filePath(QStringLiteral("goggame-777888.info")));
+        QVERIFY(info.open(QIODevice::WriteOnly | QIODevice::Text));
+        info.write(R"({"gameId":"777888","rootGameId":"777888","name":"Native GOG URI Game"})");
+    }
+
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("GOG"));
+    HashMap<QString, std::vector<QString>> opts;
+    opts.emplace(QStringLiteral("directories"), std::vector<QString> { gog_root.path() });
+
+    const providers::gog::Gamelist gamelist(QStringLiteral("GOG"));
+    const HashMap<QString, model::Game*> found = gamelist.find(opts, coll, sctx);
+    QVERIFY(found.find(QStringLiteral("777888")) != found.cend());
+    QVERIFY(sctx.game_by_uri(QStringLiteral("gog:777888")) != nullptr);
+    QVERIFY(sctx.game_by_filepath(start_sh) != nullptr);
+    QCOMPARE(sctx.game_by_uri(QStringLiteral("gog:777888")), sctx.game_by_filepath(start_sh));
+
+    const auto [collections, games] = sctx.finalize(this->thread());
+    qDeleteAll(games);
+    qDeleteAll(collections);
+}
+#endif
 
 
 QTEST_MAIN(test_GameDataCache)

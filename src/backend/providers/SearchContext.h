@@ -20,6 +20,7 @@
 #include "utils/HashMap.h"
 #include "utils/NoCopyNoMove.h"
 
+#include <QDateTime>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
@@ -27,6 +28,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <unordered_set>
 #include <vector>
 
 namespace model { class Game; }
@@ -75,6 +77,17 @@ public:
     size_t failed_download_count() const;
     void abort_downloads();
 
+    struct CachedPlayStats {
+        int play_count = 0;
+        qint64 play_time = 0;
+        QDateTime last_played;
+    };
+
+    void mark_cached_favorite(const model::Game&);
+    bool is_cached_favorite(const model::Game&) const;
+    void record_cached_playstats(const model::GameFile&, int play_count, qint64 play_time, const QDateTime& last_played);
+    const CachedPlayStats* cached_playstats_for(const model::GameFile*) const;
+
     const HashMap<QString, model::GameFile*>& current_filepath_to_entry_map() const { return m_filepath_to_gamefile; }
     std::pair<std::vector<model::Collection*>, std::vector<model::Game*>> finalize(QObject* const parent = nullptr);
 
@@ -106,6 +119,8 @@ private:
     HashMap<model::Game*, std::vector<model::GameFile*>> m_game_entries;
     HashMap<QString, model::GameFile*> m_filepath_to_gamefile;
     HashMap<QString, model::GameFile*> m_uri_to_gamefile;
+    std::unordered_set<const model::Game*> m_cached_favorites;
+    HashMap<const model::GameFile*, CachedPlayStats> m_cached_playstats;
 
     std::vector<model::Game*> m_parentless_games;
 

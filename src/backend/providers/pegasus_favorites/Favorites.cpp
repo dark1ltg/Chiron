@@ -60,8 +60,11 @@ Favorites::~Favorites()
 
 Provider& Favorites::run(SearchContext& sctx)
 {
-    if (!QFileInfo::exists(m_db_path))
+    if (!QFileInfo::exists(m_db_path)) {
+        const QMutexLocker lock(&m_task_guard);
+        m_preserved_entries.clear();
         return *this;
+    }
 
     QFile db_file(m_db_path);
     if (!db_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
@@ -75,7 +78,9 @@ Provider& Favorites::run(SearchContext& sctx)
     db_stream.setCodec("UTF-8");
 
     QStringList lines;
+    QStringList unmatched_entries;
     QSet<QString> seen_uris;
+    QSet<QString> seen_unmatched;
     bool migrated = false;
 
     QString line;
@@ -109,11 +114,22 @@ Provider& Favorites::run(SearchContext& sctx)
                 migrated = true;
                 continue;
             }
+            lines.append(line);
+            continue;
         }
 
+        if (!seen_unmatched.contains(trimmed)) {
+            seen_unmatched.insert(trimmed);
+            unmatched_entries.append(trimmed);
+        }
         lines.append(line);
     }
     db_file.close();
+
+    {
+        const QMutexLocker lock(&m_task_guard);
+        m_preserved_entries = std::move(unmatched_entries);
+    }
 
     if (migrated && !m_db_path.startsWith(QLatin1String(":/"))) {
         QSaveFile save_file(m_db_path);
@@ -138,6 +154,7 @@ void Favorites::onGameFavoriteChanged(const std::vector<model::Game*>& game_list
 
     m_pending_task.clear();
     m_pending_task << QStringLiteral("# List of favorites, one path per line");
+    QSet<QString> written_entries;
     for (const model::Game* const game : game_list) {
         if (!game || !game->isFavorite() || !game->filesModel())
             continue;
@@ -155,8 +172,17 @@ void Favorites::onGameFavoriteChanged(const std::vector<model::Game*>& game_list
                      ? config_dir.relativeFilePath(full_path)
                      : full_path;
             }
-            if (Q_LIKELY(!written_path.isEmpty()))
+            if (Q_LIKELY(!written_path.isEmpty()) && !written_entries.contains(written_path)) {
+                written_entries.insert(written_path);
                 m_pending_task << written_path;
+            }
+        }
+    }
+
+    for (const QString& preserved : qAsConst(m_preserved_entries)) {
+        if (!preserved.isEmpty() && !written_entries.contains(preserved)) {
+            written_entries.insert(preserved);
+            m_pending_task << preserved;
         }
     }
 

@@ -39,7 +39,7 @@ class Metadata {
 
 public:
     explicit Metadata(QString, std::vector<QString>);
-    void find_metadata_for(const SystemEntry&, const SearchContext&) const;
+    void find_metadata_for(const SystemEntry&, SearchContext&) const;
 
 private:
     const QString m_log_tag;
@@ -49,9 +49,9 @@ private:
     const QRegularExpression m_players_regex;
     const std::vector<std::pair<MetaType, AssetType>> m_asset_type_map;
 
-    void process_gamelist_xml(const QDir&, QXmlStreamReader&, const SearchContext&) const;
+    void process_gamelist_xml(const QDir&, QXmlStreamReader&, SearchContext&) const;
     HashMap<MetaType, QString, EnumHash> parse_gamelist_game_node(QXmlStreamReader&) const;
-    void apply_metadata(model::GameFile&, const QDir&, HashMap<MetaType, QString, EnumHash>&) const;
+    void apply_metadata(model::GameFile&, const QDir&, HashMap<MetaType, QString, EnumHash>&, SearchContext&) const;
 };
 
 } // namespace es2
