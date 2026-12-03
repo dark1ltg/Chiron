@@ -2,7 +2,7 @@
 
 # Grid theme for Pegasus
 
-The default theme of the [Pegasus](http://pegasus-frontend.org) frontend.
+The default theme of the [Pegasus](http://pegasus-frontend.org) frontend, vendored directly into the Chiron source tree (originally [mmatyas/pegasus-theme-grid](https://github.com/mmatyas/pegasus-theme-grid), commit `5951db6`) and maintained here.
 
 ## Installation
 

@@ -17,9 +17,11 @@ A focused GPLv3 fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-fr
 ## Highlights
 
 - Couch-friendly library UI with [Pegasus-compatible themes](https://pegasus-frontend.org/themes/) and SDL2 gamepad navigation
-- Multi-source libraries: Emulators (Pegasus metadata/media, EmulationStation, Logiqx), Steam, Lutris, and GOG
+- Multi-source libraries: Emulators (Pegasus metadata/media, EmulationStation, Logiqx, LaunchBox, Playnite), Steam (including Flatpak Steam), Lutris, and GOG
 - GOG via Heroic / Dark1HGL (any install path, including Proton) plus native `~/GOG Games`
-- Cached game index, SQLite playtime tracking, and atomic favorites persistence
+- Cached game index that is fingerprinted before each scan (so edits made mid-scan are never missed), SQLite playtime tracking with retry on write failure, and atomic favorites persistence that keeps entries for games that are temporarily missing
+- Launched games, hook scripts, and power commands get a clean environment: inside the AppImage only Chiron's own `APPDIR` entries are removed from `LD_LIBRARY_PATH`, `LD_PRELOAD`, and similar variables, so your own preloads (MangoHud, GameMode) still apply
+- Default grid theme is vendored in `src/themes/pegasus-theme-grid`
 - Config under `~/.config/chiron` and cache under `~/.cache/chiron`
 
 ## Install
@@ -33,7 +35,7 @@ Grab the latest AppImage or bundled source tarball (`Chiron-*-source.tar.gz`, wi
 
 ## GOG
 
-Reads `~/GOG Games` and Heroic/Dark1HGL `gog_store/installed.json`, then launches headlessly with `heroic://launch/gog/<appName>?gui=false` while pinning Electron's `--user-data-dir` to the matching config folder and stripping Chiron AppImage environment overrides. Chiron automatically prefers the newest **Dark1HGL AppImage** (for example `Heroic-*-gog.*.AppImage` or `dark1hgl*.AppImage` in `~/Applications`, `~/AppImages`, `~/Downloads`, `~/Games`, or `.desktop` entries) over a system-packaged Heroic, and automatically invalidates its game cache when Chiron, `settings.txt`, or Heroic/Dark1HGL configs change. Set a path explicitly in `~/.config/chiron/settings.txt` if needed:
+Reads `~/GOG Games` (native installs that carry a GOG ID keep the same `gog:<id>` identity as their Heroic/Dark1HGL counterpart, so favorites and playtime carry over) and Heroic/Dark1HGL `gog_store/installed.json`, then launches headlessly with `heroic://launch/gog/<appName>?gui=false` while pinning Electron's `--user-data-dir` to the matching config folder and stripping Chiron AppImage environment overrides. Save-syncs and downloads that Heroic/Dark1HGL (including Flatpak Heroic) has in flight are allowed to finish before it is terminated. Chiron automatically prefers the newest **Dark1HGL AppImage** (for example `Heroic-*-gog.*.AppImage` or `dark1hgl*.AppImage` in `~/Applications`, `~/AppImages`, `~/Downloads`, `~/Games`, or `.desktop` entries) over a system-packaged Heroic, and automatically invalidates its game cache when Chiron, `settings.txt`, Heroic/Dark1HGL configs, or Steam/Lutris/EmulationStation metadata files change. Set a path explicitly in `~/.config/chiron/settings.txt` if needed:
 
 ```
 providers.gog.directories: /path/to/extra/gog/root
@@ -67,7 +69,7 @@ ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTh
 Build the Linux x86_64 AppImage (uses the static Qt 5.15 / SDL2 toolchain):
 
 ```sh
-VERSION=0.2.8 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.8-x86_64.AppImage
+VERSION=0.2.11 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.11-x86_64.AppImage
 ```
 
 Build and test from source (Qt 5.15+, SDL2, CMake, Ninja/Make):
