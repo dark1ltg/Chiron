@@ -1,4 +1,4 @@
-# Chiron v0.2.11 snapshot (commit 55ba2067)
+# Chiron v0.2.12 snapshot
 
 Source: https://github.com/dark1ltg/Chiron
 
@@ -80,7 +80,7 @@ ctest --test-dir build --output-on-failure
 To build the AppImage yourself:
 
 ```sh
-VERSION=0.2.11 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.11-x86_64.AppImage
+VERSION=0.2.12 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.12-x86_64.AppImage
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
@@ -91,53 +91,20 @@ If you start from a release `Chiron-*-source.tar.gz`, all submodules are already
 
 Chiron is a Linux-focused fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend), released under the GPLv3 ([LICENSE.md](LICENSE.md)). Not affiliated with Pegasus Frontend or GOG.
 
+
 ---
 
-# Changelog
+## [0.2.12] — 2026-12-08
 
-All notable changes to **Chiron** are documented here.
-
-## [0.2.11] — 2026-12-03
-
-Full-codebase bug-hunt release covering the core runtime, gamepad input, game cache, all providers (GOG, Steam, Lutris, EmulationStation, and others), the QML frontend, and the default theme.
-
-### Added
-
-- Vendor the default `pegasus-theme-grid` theme directly into the Chiron source tree (`src/themes/pegasus-theme-grid`) instead of an external git submodule, so default-theme fixes ship with Chiron and source archives no longer depend on that submodule
-- `platform::sanitized_linux_child_environment()` (`src/backend/platform/LinuxChildEnv.*`): one shared child-process environment sanitizer used by `ProcessLauncher`, `ScriptRunner`, and `PowerCommands`
-- Cache schema v8 persists EmulationStation-sourced `<favorite>`, play count, play time, and last-played values
-- Regression tests for the cache save use-after-free, pre-scan fingerprinting, ES2 favorites/playstats and fingerprint invalidation, native GOG `gog:<id>` registration, preserved unmatched favorites, Linux child-environment sanitization, and dual-stick gamepad navigation
+GOG / Heroic / Dark1HGL and AppImage launch hardening on top of 0.2.11.
 
 ### Fixed
 
-- **Game cache (`GameDataCache`, `SearchContext`, `ProviderManager`)**:
-  - Fix a use-after-free of `GameFile*` entries in `GameDataCache::save()` when parentless games were dropped during finalization
-  - Compute the cache fingerprint *before* scanning (and pass it to both `load()` and `save()`) so files that change mid-scan invalidate the cache on the next start instead of being stamped as fresh
-  - Persist filepath aliases and fingerprint Heroic/Dark1HGL, Steam (including the Steam binary and Flatpak Steam), Lutris DB, and EmulationStation (`es_systems.cfg`, per-system and `gamelists/*` `gamelist.xml`) metafiles; skip saving the index when Steam/GOG metadata downloads fail; make cache writes deterministic and atomic
-  - Preserve collection/game extra metadata, `verify_files`, and `show_missing_games` in the cache
-- **Favorites & playtime (`Favorites`, `PlaytimeStats`)**:
-  - Toggling a favorite no longer erases `favorites.txt` entries for games that are temporarily absent (unmounted drives, disabled providers); unmatched entries are preserved and rewritten
-  - Playtime sessions are re-queued instead of dropped when the SQLite write or `commit()` fails
-  - Guard against null games/files and invalid paths
-- **GOG / Heroic / Dark1HGL (`GogGamelist`, `GogMetadata`, `ProcessLauncher`)**:
-  - Native Linux GOG installs that carry a GOG ID now also register under `gog:<id>` (with `start.sh` and install-dir aliases), so favorites and playtime recorded while the game was launched via Heroic are not orphaned when a native install takes over
-  - Fix Linux GOG/Heroic discovery, URI identity, and DLC `.info` selection (prefer the base `goggame-<rootGameId>.info`); cache launcher and metadata state
-  - Protect Heroic/Dark1HGL (including Flatpak Heroic) save-sync and downloads before terminating, and prevent launch deadlocks
-- **Steam & Lutris**:
-  - Steam: Flatpak and VDF path discovery, ACF parsing, Proton 8/9/10 manifest filtering, US/EU release-date parsing, `steamapps/` directory preference, and store-metadata fixes
-  - Lutris: installed games that share a slug no longer collapse into one entry (`lutris:<slug>`, then `lutris:<slug>-<id>`)
-- **Other providers**: EmulationStation (media subdirectory exclusion, date/rating validation, case-insensitive asset matching), Pegasus metadata/assets, Playnite, LaunchBox (working directory), Logiqx (intro/year parsing), and `MediaProvider` ordering; throttle provider metadata downloads, support cancelling in-flight downloads and scans, isolate the scan network cache, and fix symlink-cycle scan hangs
-- **Child process environment (`ProcessLauncher`, `ScriptRunner`, `PowerCommands`)**: outside an AppImage, user-set variables (`LD_LIBRARY_PATH`, `LD_PRELOAD`, `QT_*`, `PYTHON*`, `PERLLIB`) are now passed through untouched; inside an AppImage, only entries under Chiron's own `APPDIR` are stripped from those variables, so user preloads such as MangoHud or GameMode survive. Nested AppImage launches still get `APPIMAGE_EXTRACT_AND_RUN=1`
-- **Core runtime & launcher**: avoid nested event loops while waiting on launched processes, bound Heroic output buffering, forward launch runtime errors to the API, fix Linux AppImage portable-path and cache-dir detection, restore the Qt message handler on `Log::close()`, save `Memory` atomically, harden `ScriptRunner` against symlink cycles and hung scripts, fix power command error handling and VT keyboard restoration, and fix `CommandTokenizer` mid-token quoting, quoted whitespace, and mixed-quote escaping
-- **Gamepad input (`GamepadManager`, `GamepadManagerSDL2`, `GamepadManagerQt`, navigation)**:
-  - Key SDL2 gamepads by stable joystick instance ID, preserve axis modifiers in custom mappings, give user `gamecontrollerdb` entries precedence over system ones, and handle UTF-8 names
-  - Release held navigation keys on `stopAll()`, on disconnect, and when button/axis recording begins (including held analog triggers), so a held direction cannot keep repeating through a recording prompt
-  - Track dual-stick navigation per `(device, axis)` so releasing one stick no longer cancels a direction still held on the other
-  - Qt backend: honor `stop()`, support starting and cancelling button/axis recording, and stop overwriting a resolved controller name with `generic`
-- **Frontend QML & default theme**:
-  - Fix the dialog focus deadlock (`enabled: activeFocus` → `enabled: focus`) in the generic OK / OK-Cancel dialogs and the multi-file selector
-  - Ignore key auto-repeat for Cancel/Menu in `main.qml` and Accept in the key editor
-  - Fix the gamepad editor after a hot-unplug, stale game-directory selections after the list changes or a directory is added, and focus traps and cancel/accept handling across settings, key editor, gamepad recorder, help screen, `MultivalueBox`, and `FilePicker`; guard `AutoScroll` against empty ranges
-  - Default theme: guard null collections/games, fix video preview audio/cleanup, filter focus/reset, and platform-bar bounds, escape regular-expression characters in the title filter, and always finish restoring the last collection/game even when the saved game no longer exists
-- **Models & settings**: bounds checks across list models, `Themes`, `Providers`, and `Locales`; better locale fallback; keybinding serialization with `QKeySequence::PortableText`; clamp scan progress to `[0, 1]`
-
+- **Flatpak GOG launches no longer close native Dark1HGL/Heroic sessions** (`ProcessLauncher`): Flatpak launches skip native `~/.config/{heroic,Dark1HGL}` SingletonLock sweeps and only `flatpak kill` the sandbox
+- **Busy Heroic aborts cleanly**: if a download or cloud save-sync still holds the session lock after close, Chiron emits a launch error instead of starting a second `--no-gui` instance that immediately exits
+- **Stuck headless Heroic wait is bounded**: after game-like descendants disappear for 10s (or no game appears within 120s), the helper is force-closed so the UI returns
+- **Close Heroic before allocating `QProcess`**, with a re-entrancy guard while preparing the launch
+- **AppImage child env** (`LinuxChildEnv`): strip `APPDIR` entries from `PATH` and `XDG_DATA_DIRS`; treat `PYTHONHOME` as a single prefix; do not wipe `LD_*`/`PYTHON*` when `APPIMAGE` is set without `APPDIR`
+- **Flatpak detection** (`ProviderUtils`): detect installed Flatpak apps via install dirs without requiring the `flatpak` CLI; resolve `.var/app` roots via real `$HOME` (not `CHIRON_HOME`/`PEGASUS_HOME`)
+- **GOG** (`GogGamelist`): keep `launch_helper` from cross-launching Dark1HGL libraries with stock Heroic; discover `dark1-hgl` config dirs; require a Heroic/Dark1 stem for `-gog.` Dark1HGL naming; require Heroic-looking binaries from `.desktop` Exec=; stop DLC `.info` names from renaming the base game; merge native installs onto Heroic numeric ids for the same folder; fingerprint array-shaped `installed.json`
+- **Misc**: scan full argv for transfer tools; refuse empty-hostname SingletonLocks; narrow forced child kills to Heroic/store runners; fingerprint every Lutris data root; fail fast on missing AppImage icon; pin linuxdeploy release URLs; accept `CHIRON_HOME` as well as `PEGASUS_HOME`

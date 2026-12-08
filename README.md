@@ -74,7 +74,7 @@ ctest --test-dir build --output-on-failure
 To build the AppImage yourself:
 
 ```sh
-VERSION=0.2.11 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.11-x86_64.AppImage
+VERSION=0.2.12 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.12-x86_64.AppImage
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).

@@ -11,6 +11,12 @@
   </description>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.12" date="2026-12-08">
+      <description>
+        <p>GOG / Heroic / Dark1HGL and AppImage launch hardening: Flatpak launches leave native Dark1HGL alone, busy Heroic locks abort cleanly, stuck headless helpers are closed, AppImage PATH sanitization is tighter, Flatpak discovery works without the CLI, and GOG library identity/DLC naming is more reliable.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.12</url>
+    </release>
     <release version="0.2.11" date="2026-12-03">
       <description>
         <p>Full-codebase bug-hunt release: safer and fresher game cache (pre-scan fingerprinting, EmulationStation favorites and playstats), preserved favorites for absent games, retried playtime writes, native GOG gog:id identity, Steam and Lutris fixes, targeted AppImage environment sanitization for child processes, gamepad recording and dual-stick navigation fixes, QML dialog focus and editor fixes, and the default theme vendored into the source tree.</p>

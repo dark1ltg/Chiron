@@ -2,6 +2,21 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [0.2.12] — 2026-12-08
+
+GOG / Heroic / Dark1HGL and AppImage launch hardening on top of 0.2.11.
+
+### Fixed
+
+- **Flatpak GOG launches no longer close native Dark1HGL/Heroic sessions** (`ProcessLauncher`): Flatpak launches skip native `~/.config/{heroic,Dark1HGL}` SingletonLock sweeps and only `flatpak kill` the sandbox
+- **Busy Heroic aborts cleanly**: if a download or cloud save-sync still holds the session lock after close, Chiron emits a launch error instead of starting a second `--no-gui` instance that immediately exits
+- **Stuck headless Heroic wait is bounded**: after game-like descendants disappear for 10s (or no game appears within 120s), the helper is force-closed so the UI returns
+- **Close Heroic before allocating `QProcess`**, with a re-entrancy guard while preparing the launch
+- **AppImage child env** (`LinuxChildEnv`): strip `APPDIR` entries from `PATH` and `XDG_DATA_DIRS`; treat `PYTHONHOME` as a single prefix; do not wipe `LD_*`/`PYTHON*` when `APPIMAGE` is set without `APPDIR`
+- **Flatpak detection** (`ProviderUtils`): detect installed Flatpak apps via install dirs without requiring the `flatpak` CLI; resolve `.var/app` roots via real `$HOME` (not `CHIRON_HOME`/`PEGASUS_HOME`)
+- **GOG** (`GogGamelist`): keep `launch_helper` from cross-launching Dark1HGL libraries with stock Heroic; discover `dark1-hgl` config dirs; require a Heroic/Dark1 stem for `-gog.` Dark1HGL naming; require Heroic-looking binaries from `.desktop` Exec=; stop DLC `.info` names from renaming the base game; merge native installs onto Heroic numeric ids for the same folder; fingerprint array-shaped `installed.json`
+- **Misc**: scan full argv for transfer tools; refuse empty-hostname SingletonLocks; narrow forced child kills to Heroic/store runners; fingerprint every Lutris data root; fail fast on missing AppImage icon; pin linuxdeploy release URLs; accept `CHIRON_HOME` as well as `PEGASUS_HOME`
+
 ## [0.2.11] — 2026-12-03
 
 Full-codebase bug-hunt release covering the core runtime, gamepad input, game cache, all providers (GOG, Steam, Lutris, EmulationStation, and others), the QML frontend, and the default theme.
