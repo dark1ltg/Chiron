@@ -176,10 +176,12 @@ bool name_looks_like_dark1hgl(const QString& filename)
 {
     const QString lower = filename.toLower();
     // Dark1HGL ships as Heroic-*-gog.<n>-*.AppImage as well as dark1hgl-named builds.
-    return lower.contains(QLatin1String("dark1hgl"))
-        || lower.contains(QLatin1String("dark1-hgl"))
-        || lower.contains(QLatin1String("-gog."))
-        || lower.contains(QLatin1String("_gog."));
+    // Require a Heroic/Dark1 stem before -gog. so unrelated AppImages are not preferred.
+    if (lower.contains(QLatin1String("dark1hgl")) || lower.contains(QLatin1String("dark1-hgl")))
+        return true;
+    const bool heroic_stem = lower.contains(QLatin1String("heroic"));
+    return heroic_stem
+        && (lower.contains(QLatin1String("-gog.")) || lower.contains(QLatin1String("_gog.")));
 }
 
 bool is_appimage_path(const QString& path_or_name)
@@ -418,9 +420,11 @@ void find_heroic_desktop_execs(DiscoveredHelpers& out)
                     continue;
                 if (part.contains(QLatin1Char('=')) && !part.startsWith(QLatin1Char('/')))
                     continue;
+                // Require the resolved binary itself to look like Heroic/Dark1HGL.
+                // A Heroic-named .desktop whose Exec= points at an unrelated AppImage
+                // must not become the GOG launch helper.
                 const bool part_matches = name_looks_like_heroic(part)
-                    || name_looks_like_heroic(QFileInfo(part).fileName())
-                    || (desktop_matches_heroic && is_appimage_path(part));
+                    || name_looks_like_heroic(QFileInfo(part).fileName());
                 if (!part_matches)
                     continue;
                 const QString resolved = resolve_helper_path(part);
@@ -687,9 +691,10 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
         }
     }
 
-    std::sort(info_files.begin(), info_files.end(), [&install_path](const QFileInfo& a, const QFileInfo& b) {
-        const bool a_root = QFileInfo(a.absolutePath()) == QFileInfo(install_path);
-        const bool b_root = QFileInfo(b.absolutePath()) == QFileInfo(install_path);
+    const QString install_abs = QDir(install_path).absolutePath();
+    std::sort(info_files.begin(), info_files.end(), [&install_abs](const QFileInfo& a, const QFileInfo& b) {
+        const bool a_root = QDir(a.absolutePath()).absolutePath() == install_abs;
+        const bool b_root = QDir(b.absolutePath()).absolutePath() == install_abs;
         if (a_root != b_root)
             return a_root;
         return a.fileName() < b.fileName();
@@ -697,7 +702,6 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
 
     QString base_fallback_name;
     QString base_fallback_id;
-    QString dlc_fallback_name;
     QString dlc_fallback_id;
     for (const QFileInfo& finfo : info_files) {
         ParsedInfo parsed;
@@ -718,8 +722,8 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
                 base_fallback_id = parsed.game_id;
             }
         } else {
-            if (dlc_fallback_name.isEmpty() && !parsed.name.isEmpty())
-                dlc_fallback_name = parsed.name;
+            // Keep DLC only for product-id fallback — never use the DLC title as
+            // the base game's display name under gog:<rootGameId>.
             const QString preferred_dlc_id = !parsed.root_game_id.isEmpty()
                 ? parsed.root_game_id
                 : parsed.game_id;
@@ -735,7 +739,8 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
     else if (!dlc_fallback_id.isEmpty())
         maybe_set_id(dlc_fallback_id);
 
-    return !base_fallback_name.isEmpty() ? base_fallback_name : dlc_fallback_name;
+    // Prefer a real base-game name; otherwise let the caller keep install folder / appName.
+    return base_fallback_name;
 }
 
 QString build_heroic_launch_cmd(
@@ -923,16 +928,25 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
             heroic_by_dir.emplace(key, std::make_pair(entry.id, entry.name));
     }
     for (GogEntry& entry : entries) {
-        if (is_heroic_launch(entry.launch_cmd) || !entry.id.isEmpty() || entry.install_dir.isEmpty())
+        if (is_heroic_launch(entry.launch_cmd) || entry.install_dir.isEmpty())
             continue;
         const QString key = canonical_dir_key(entry.install_dir);
         const auto it = heroic_by_dir.find(key);
-        if (it != heroic_by_dir.cend()) {
-            entry.id = it->second.first;
-            if ((entry.name.isEmpty() || entry.name == QFileInfo(entry.install_dir).fileName())
-                && !it->second.second.isEmpty()) {
-                entry.name = it->second.second;
-            }
+        if (it == heroic_by_dir.cend())
+            continue;
+
+        const QString& heroic_id = it->second.first;
+        // Adopt Heroic's id when native has none, or when native's id is a worse
+        // non-numeric label for the same install tree (so gog: URIs merge).
+        if (entry.id.isEmpty()
+            || (entry.id != heroic_id
+                && looks_numeric_gog_id(heroic_id)
+                && !looks_numeric_gog_id(entry.id))) {
+            entry.id = heroic_id;
+        }
+        if ((entry.name.isEmpty() || entry.name == QFileInfo(entry.install_dir).fileName())
+            && !it->second.second.isEmpty()) {
+            entry.name = it->second.second;
         }
     }
 

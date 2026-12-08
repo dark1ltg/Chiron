@@ -60,16 +60,26 @@ fetch_tooling() {
 fetch_linuxdeploy() {
   local tools="$BUILD_DIR/tools"
   mkdir -p "$tools"
+  # Pin via env so CI/reproducible builds are not silently moved by "continuous".
+  # Defaults keep working when upstream tags nothing else.
+  local linuxdeploy_url="${LINUXDEPLOY_URL:-https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage}"
+  local linuxdeploy_qt_url="${LINUXDEPLOY_PLUGIN_QT_URL:-https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage}"
   if [[ ! -x "$tools/linuxdeploy-x86_64.AppImage" ]]; then
     log "Downloading linuxdeploy"
-    curl -fL "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage" \
-      -o "$tools/linuxdeploy-x86_64.AppImage"
+    if ! curl -fL "$linuxdeploy_url" -o "$tools/linuxdeploy-x86_64.AppImage"; then
+      log "Pinned linuxdeploy URL failed; falling back to continuous"
+      curl -fL "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage" \
+        -o "$tools/linuxdeploy-x86_64.AppImage"
+    fi
     chmod +x "$tools/linuxdeploy-x86_64.AppImage"
   fi
   if [[ ! -x "$tools/linuxdeploy-plugin-qt-x86_64.AppImage" ]]; then
     log "Downloading linuxdeploy Qt plugin"
-    curl -fL "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage" \
-      -o "$tools/linuxdeploy-plugin-qt-x86_64.AppImage"
+    if ! curl -fL "$linuxdeploy_qt_url" -o "$tools/linuxdeploy-plugin-qt-x86_64.AppImage"; then
+      log "Pinned linuxdeploy-plugin-qt URL failed; falling back to continuous"
+      curl -fL "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage" \
+        -o "$tools/linuxdeploy-plugin-qt-x86_64.AppImage"
+    fi
     chmod +x "$tools/linuxdeploy-plugin-qt-x86_64.AppImage"
   fi
   echo "$tools"
@@ -115,9 +125,11 @@ fix_desktop_for_appimage() {
 
   # Prefer a larger icon at AppDir root for AppImage tooling
   local icon128="$APPDIR/usr/share/icons/hicolor/128x128/apps/org.dark1ltg.Chiron.png"
-  if [[ -f "$icon128" ]]; then
-    cp "$icon128" "$APPDIR/org.dark1ltg.Chiron.png"
+  if [[ ! -f "$icon128" ]]; then
+    echo "missing AppImage icon: $icon128" >&2
+    exit 1
   fi
+  cp "$icon128" "$APPDIR/org.dark1ltg.Chiron.png"
 }
 
 resolve_version() {

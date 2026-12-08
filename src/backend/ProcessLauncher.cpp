@@ -331,6 +331,39 @@ helpers::HeroicTransferKind active_heroic_transfer_kind(qint64 parent_pid)
     return detected;
 }
 
+bool name_is_heroic_helper_process(const QString& s)
+{
+    return s.contains(QLatin1String("heroic"))
+        || s.contains(QLatin1String("dark1hgl"))
+        || s.contains(QLatin1String("dark1-hgl"))
+        || s.contains(QLatin1String("gogdl"))
+        || s.contains(QLatin1String("legendary"))
+        || s.contains(QLatin1String("nile"))
+        || s.contains(QLatin1String("aria2c"))
+        || s.contains(QLatin1String("electron"))
+        || s.contains(QLatin1String("chrome-sandbox"))
+        || s.contains(QLatin1String("crashpad"))
+        || s == QLatin1String("zygote")
+        || s.contains(QLatin1String("broker"));
+}
+
+bool heroic_has_game_like_descendant(qint64 parent_pid)
+{
+    for (qint64 child : find_descendant_pids(parent_pid)) {
+        const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
+        const QString exe_name = QFileInfo(read_symlink_raw(proc_dir + QLatin1String("/exe"))).fileName().toLower();
+        QString comm;
+        QFile cf(proc_dir + QLatin1String("/comm"));
+        if (cf.open(QIODevice::ReadOnly))
+            comm = QString::fromLocal8Bit(cf.readAll()).trimmed().toLower();
+
+        // Anything that is not a Heroic/Electron helper counts as the game (or Wine/Proton).
+        if (!name_is_heroic_helper_process(exe_name) && !name_is_heroic_helper_process(comm))
+            return true;
+    }
+    return false;
+}
+
 void kill_verified_heroic_children(qint64 parent_pid)
 {
     for (qint64 child : find_descendant_pids(parent_pid)) {
@@ -341,15 +374,18 @@ void kill_verified_heroic_children(qint64 parent_pid)
         if (cf.open(QIODevice::ReadOnly))
             comm = QString::fromLocal8Bit(cf.readAll()).trimmed().toLower();
 
-        const auto is_electron_helper = [](const QString& s) {
+        // Only Heroic/Dark1HGL helpers and known store runners — not every Electron
+        // descendant (a CEF/Electron game under the tree must not be SIGKILL'd).
+        const auto is_killable_helper = [](const QString& s) {
             return s.contains(QLatin1String("heroic"))
                 || s.contains(QLatin1String("dark1hgl"))
                 || s.contains(QLatin1String("dark1-hgl"))
-                || s.contains(QLatin1String("electron"))
-                || s.contains(QLatin1String("chrome-sandbox"))
-                || s.contains(QLatin1String("crashpad"));
+                || s.contains(QLatin1String("gogdl"))
+                || s.contains(QLatin1String("legendary"))
+                || s.contains(QLatin1String("nile"))
+                || s.contains(QLatin1String("aria2c"));
         };
-        if (is_electron_helper(exe_name) || is_electron_helper(comm))
+        if (is_killable_helper(exe_name) || is_killable_helper(comm))
             ::kill(static_cast<pid_t>(child), SIGKILL);
     }
 }
@@ -642,14 +678,16 @@ qint64 parse_singleton_lock_target(const QString& target, const QString& local_h
     if (dash <= 0 || dash + 1 >= target.size())
         return 0;
 
-    if (!local_hostname.isEmpty()) {
-        const QString lock_host = target.left(dash);
-        const QString short_local = local_hostname.section(QChar('.'), 0, 0);
-        const QString short_lock = lock_host.section(QChar('.'), 0, 0);
-        if (lock_host.compare(local_hostname, Qt::CaseInsensitive) != 0
-            && short_lock.compare(short_local, Qt::CaseInsensitive) != 0) {
-            return 0;
-        }
+    // Without a local hostname we cannot tell local locks from NFS/foreign ones.
+    if (local_hostname.isEmpty())
+        return 0;
+
+    const QString lock_host = target.left(dash);
+    const QString short_local = local_hostname.section(QChar('.'), 0, 0);
+    const QString short_lock = lock_host.section(QChar('.'), 0, 0);
+    if (lock_host.compare(local_hostname, Qt::CaseInsensitive) != 0
+        && short_lock.compare(short_local, Qt::CaseInsensitive) != 0) {
+        return 0;
     }
 
     bool ok = false;
@@ -710,8 +748,9 @@ HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
 
     int tool_idx = -1;
     bool is_aria2 = false;
-    const int scan_limit = qMin(argv.size(), 3);
-    for (int i = 0; i < scan_limit; ++i) {
+    // Scan the full argv: wrappers (env, flatpak-spawn, nice, …) often push the
+    // real tool past the first few slots.
+    for (int i = 0; i < argv.size(); ++i) {
         const QString name = QFileInfo(argv.at(i)).fileName().toLower();
         if (name.contains(QLatin1String("aria2c"))) {
             tool_idx = i;
@@ -1061,17 +1100,55 @@ void ProcessLauncher::onTeardownComplete()
     m_waiting_after_teardown = true;
 #ifdef Q_OS_LINUX
     if (m_heroic_launch.is_heroic_launch && m_heroic_launch.is_no_gui) {
+        // Bound the wait: a headless helper that stays alive after the game
+        // (tray / ignored --no-gui) must not hang Chiron forever. Long games are
+        // fine — we only force-close after game-like descendants have gone away.
+        constexpr int kFatalGraceMs = 1500;
+        constexpr int kPostGameIdleMs = 10000;
+        constexpr int kNoGameSeenMs = 120000;
         QElapsedTimer fatal_timer;
+        QElapsedTimer overall_timer;
+        QElapsedTimer post_game_idle;
+        overall_timer.start();
+        bool saw_game_child = false;
         while (m_process && m_process->state() != QProcess::NotRunning) {
             m_process->waitForReadyRead(250);
             drainHeroicOutput();
             if (!m_heroic_fatal_error.isEmpty()) {
                 if (!fatal_timer.isValid())
                     fatal_timer.start();
-                else if (fatal_timer.elapsed() >= 1500) {
+                else if (fatal_timer.elapsed() >= kFatalGraceMs) {
                     abortStuckHeroicProcess();
                     break;
                 }
+            }
+
+            const qint64 heroic_pid = m_process ? m_process->processId() : 0;
+            if (heroic_pid > 1 && heroic_has_game_like_descendant(heroic_pid)) {
+                saw_game_child = true;
+                post_game_idle.invalidate();
+            } else if (saw_game_child) {
+                if (!post_game_idle.isValid())
+                    post_game_idle.start();
+                else if (post_game_idle.elapsed() >= kPostGameIdleMs) {
+                    Log::warning(LOGMSG(
+                        "Headless Heroic/Dark1HGL is still running with no game process; closing it"));
+                    if (!m_heroic_abort_triggered) {
+                        m_heroic_fatal_error = LOGMSG(
+                            "Heroic/Dark1HGL did not exit after the game; closing the stuck helper");
+                        abortStuckHeroicProcess();
+                    }
+                    break;
+                }
+            } else if (overall_timer.elapsed() >= kNoGameSeenMs) {
+                Log::warning(LOGMSG(
+                    "Headless Heroic/Dark1HGL never started a game process; closing it"));
+                if (!m_heroic_abort_triggered) {
+                    m_heroic_fatal_error = LOGMSG(
+                        "Heroic/Dark1HGL did not start the game; closing the stuck helper");
+                    abortStuckHeroicProcess();
+                }
+                break;
             }
         }
         if (m_process) {
@@ -1080,8 +1157,13 @@ void ProcessLauncher::onTeardownComplete()
                 if (m_heroic_abort_triggered) {
                     m_process->kill();
                     m_process->waitForFinished(5000);
-                } else {
-                    m_process->waitForFinished(-1);
+                } else if (!m_process->waitForFinished(5000)
+                           && m_process
+                           && m_process->state() != QProcess::NotRunning) {
+                    Log::warning(LOGMSG(
+                        "Headless Heroic/Dark1HGL did not exit promptly after the game; killing it"));
+                    m_process->kill();
+                    m_process->waitForFinished(5000);
                 }
             }
         }

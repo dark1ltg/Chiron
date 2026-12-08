@@ -575,7 +575,6 @@ void add_lutris_fingerprints(QJsonArray& out)
             continue;
         add_file_fingerprint(out, lutris_dir + QLatin1String("/pga.db"));
         add_file_fingerprint(out, lutris_dir + QLatin1String("/pga.db-wal"));
-        return;
     }
 }
 

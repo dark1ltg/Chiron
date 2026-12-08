@@ -263,14 +263,16 @@ void test_ProcessLauncher::flatpak_ps_output_parsing()
 
 void test_ProcessLauncher::singleton_lock_target()
 {
-    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("desktop-4242")), 4242);
-    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765")), 98765);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("desktop-4242"), QStringLiteral("desktop")), 4242);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765"), QStringLiteral("my-gaming-rig")), 98765);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("my-gaming-rig-98765"), QStringLiteral("my-gaming-rig.lan")), 98765);
     QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("other-box-98765"), QStringLiteral("my-gaming-rig")), 0);
-    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("bad-target")), 0);
-    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("init-1")), 0);
-    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("nohyphen")), 0);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("bad-target"), QStringLiteral("desktop")), 0);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("init-1"), QStringLiteral("init")), 0);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("nohyphen"), QStringLiteral("nohyphen")), 0);
+    // Empty hostname must not trust any lock (NFS/foreign SingletonLock risk).
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("desktop-4242")), 0);
+    QCOMPARE(helpers::parse_singleton_lock_target(QStringLiteral("desktop-4242"), QString()), 0);
 }
 
 void test_ProcessLauncher::heroic_process_matching()
@@ -334,6 +336,16 @@ void test_ProcessLauncher::heroic_transfer_argv_classification()
         QStringLiteral("/opt/gogdl"),
         QStringLiteral("launch"), QStringLiteral("/home/matt/Downloads/My Game"),
     }), HeroicTransferKind::None);
+
+    // Wrappers push the real tool past the first argv slots.
+    QCOMPARE(helpers::classify_heroic_transfer_argv({
+        QStringLiteral("/usr/bin/env"),
+        QStringLiteral("FOO=1"),
+        QStringLiteral("nice"),
+        QStringLiteral("-n"), QStringLiteral("5"),
+        QStringLiteral("/opt/heroic/resources/app.asar.unpacked/build/bin/linux/gogdl"),
+        QStringLiteral("save-sync"), QStringLiteral("/tmp/saves"), QStringLiteral("1"),
+    }), HeroicTransferKind::SaveSync);
 }
 
 void test_ProcessLauncher::heroic_fatal_error_detection()
