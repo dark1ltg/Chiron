@@ -92,10 +92,12 @@ QString homePath()
         // allow overriding the home directory on Windows:
         // QDir::homePath() checks the env vars last on this platform,
         // but we want it to be the first
-        return env.value("PEGASUS_HOME", env.value("HOME", QDir::homePath()));
+        return env.value("CHIRON_HOME",
+            env.value("PEGASUS_HOME", env.value("HOME", QDir::homePath())));
 #else
         // on other platforms, QDir::homePath() returns $HOME first
-        return env.value(QStringLiteral("PEGASUS_HOME"), QDir::homePath());
+        return env.value(QStringLiteral("CHIRON_HOME"),
+            env.value(QStringLiteral("PEGASUS_HOME"), QDir::homePath()));
 #endif
     }();
     return home_path;

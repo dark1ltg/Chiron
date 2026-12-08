@@ -400,16 +400,22 @@ void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
         QString dir;
     };
     std::vector<LockTarget> targets;
-    for (const QString& dir : heroic_lock_dirs(info)) {
-        const qint64 pid = read_singleton_lock_pid(dir);
-        if (pid <= 1)
-            continue;
-        const bool already_seen = std::any_of(targets.begin(), targets.end(),
-            [pid](const LockTarget& t) { return t.pid == pid; });
-        if (already_seen)
-            continue;
-        if (proc_pid_is_heroic(pid, info.user_data_dir))
-            targets.push_back({ pid, dir });
+    // Flatpak Heroic uses a sandbox SingletonLock under ~/.var/app/... — not the
+    // native ~/.config/{heroic,Dark1HGL} locks. Closing those native instances when
+    // launching (or cleaning up) a Flatpak game would kill the user's separate
+    // Dark1HGL/Heroic AppImage session for no reason.
+    if (!info.is_flatpak) {
+        for (const QString& dir : heroic_lock_dirs(info)) {
+            const qint64 pid = read_singleton_lock_pid(dir);
+            if (pid <= 1)
+                continue;
+            const bool already_seen = std::any_of(targets.begin(), targets.end(),
+                [pid](const LockTarget& t) { return t.pid == pid; });
+            if (already_seen)
+                continue;
+            if (proc_pid_is_heroic(pid, info.user_data_dir))
+                targets.push_back({ pid, dir });
+        }
     }
 
     if (!targets.empty()) {
@@ -657,6 +663,9 @@ bool matches_heroic_process(
     if (is_heroic_name(exe_name) || is_heroic_name(comm_l) || is_heroic_name(argv0_name))
         return true;
 
+    // Stock Heroic/Dark1HGL started from a .desktop often has no --user-data-dir on
+    // argv (default profile). Name match above covers those. The fallback below
+    // catches Electron helpers that only expose the profile via argv.
     if (!expected_user_data_dir.isEmpty()) {
         const QString clean_expected = QDir::cleanPath(expected_user_data_dir);
         for (int i = 1; i < argv.size(); ++i) {

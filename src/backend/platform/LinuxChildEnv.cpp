@@ -101,19 +101,24 @@ QProcessEnvironment sanitized_linux_child_environment(
         for (const QString& key : drop_markers)
             env.remove(key);
 
-        const QStringList colon_path_vars {
-            QStringLiteral("LD_LIBRARY_PATH"),
-            QStringLiteral("QT_PLUGIN_PATH"),
-            QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
-            QStringLiteral("QML2_IMPORT_PATH"),
-            QStringLiteral("PYTHONHOME"),
-            QStringLiteral("PYTHONPATH"),
-            QStringLiteral("PERLLIB"),
-        };
-        for (const QString& key : colon_path_vars)
-            strip_appdir_entries(env, key, clean_appdir, false);
+        // Only strip path entries when we know Chiron's mount point. If APPIMAGE is
+        // set without APPDIR (broken/unusual wrapper), leave LD_*/PYTHON* alone so
+        // user preloads such as MangoHud are not wiped for every child process.
+        if (!clean_appdir.isEmpty()) {
+            const QStringList colon_path_vars {
+                QStringLiteral("LD_LIBRARY_PATH"),
+                QStringLiteral("QT_PLUGIN_PATH"),
+                QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
+                QStringLiteral("QML2_IMPORT_PATH"),
+                QStringLiteral("PYTHONHOME"),
+                QStringLiteral("PYTHONPATH"),
+                QStringLiteral("PERLLIB"),
+            };
+            for (const QString& key : colon_path_vars)
+                strip_appdir_entries(env, key, clean_appdir, false);
 
-        strip_appdir_entries(env, QStringLiteral("LD_PRELOAD"), clean_appdir, true);
+            strip_appdir_entries(env, QStringLiteral("LD_PRELOAD"), clean_appdir, true);
+        }
     }
 
     const bool child_is_appimage = (!command.isEmpty() && looks_like_appimage(command))

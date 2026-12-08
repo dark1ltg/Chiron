@@ -68,6 +68,7 @@ private slots:
     void heroic_waits_for_save_sync_before_closing();
     void heroic_does_not_kill_active_download();
     void heroic_keeps_unrelated_profile_running();
+    void flatpak_heroic_launch_skips_native_lock_close();
     void heroic_closes_post_exit_singleton_instance();
     void heroic_aborts_stuck_headless_on_fatal_error();
     void linux_child_env_sanitization();
@@ -530,6 +531,60 @@ void test_ProcessLauncher::heroic_keeps_unrelated_profile_running()
     QVERIFY(unrelated_heroic.waitForFinished(2000));
 }
 
+void test_ProcessLauncher::flatpak_heroic_launch_skips_native_lock_close()
+{
+    // Flatpak launches leave user_data_dir empty. Previously that made
+    // close_heroic_instances scan every native ~/.config/{heroic,Dark1HGL}
+    // SingletonLock and SIGTERM those sessions. Launching a Flatpak GOG game
+    // must leave a native Dark1HGL/Heroic AppImage alone.
+    QTemporaryDir native_dir;
+    QVERIFY(native_dir.isValid());
+
+    QProcess native_heroic;
+    native_heroic.start(QStringLiteral("/bin/sh"), {
+        QStringLiteral("-c"),
+        QStringLiteral("trap 'exit 0' TERM; while true; do sleep 0.1; done"),
+        QStringLiteral("dark1hgl"),
+        QStringLiteral("--user-data-dir=%1").arg(native_dir.path()),
+    });
+    QVERIFY(native_heroic.waitForStarted(3000));
+    const qint64 native_pid = native_heroic.processId();
+    QVERIFY(native_pid > 1);
+
+    // Plant the native lock where close_heroic_instances looks when user_data_dir
+    // is empty (XDG config roots). Prefer a writable temp via $XDG_CONFIG_HOME.
+    const QByteArray old_xdg = qgetenv("XDG_CONFIG_HOME");
+    QTemporaryDir xdg_home;
+    QVERIFY(xdg_home.isValid());
+    qputenv("XDG_CONFIG_HOME", QFile::encodeName(xdg_home.path()));
+
+    const QString native_cfg = QDir(xdg_home.path()).filePath(QStringLiteral("Dark1HGL"));
+    QVERIFY(QDir().mkpath(native_cfg));
+    const QString native_lock = QDir(native_cfg).filePath(QStringLiteral("SingletonLock"));
+    const QByteArray lock_target = QStringLiteral("%1-%2").arg(QSysInfo::machineHostName()).arg(native_pid).toLocal8Bit();
+    QCOMPARE(::symlink(lock_target.constData(), QFile::encodeName(native_lock).constData()), 0);
+
+    model::Game game(QStringLiteral("FlatpakHeroicIsolationTest"));
+    // Package id in argv marks the launch as Flatpak even when the binary is /bin/true.
+    game.setLaunchCmd(QStringLiteral(
+        "/bin/true run com.heroicgameslauncher.hgl --no-gui heroic://launch/gog/123?gui=false"));
+    model::GameFile gamefile(QStringLiteral("/tmp/flatpak-heroic-isolation-test"), game);
+
+    ProcessLauncher launcher;
+    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+    launcher.onLaunchRequested(&gamefile);
+    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+
+    QCOMPARE(native_heroic.state(), QProcess::Running);
+
+    native_heroic.terminate();
+    QVERIFY(native_heroic.waitForFinished(2000));
+    if (old_xdg.isNull())
+        qunsetenv("XDG_CONFIG_HOME");
+    else
+        qputenv("XDG_CONFIG_HOME", old_xdg);
+}
+
 void test_ProcessLauncher::heroic_closes_post_exit_singleton_instance()
 {
     QTemporaryDir tmpdir;
@@ -679,6 +734,23 @@ void test_ProcessLauncher::linux_child_env_sanitization()
         QCOMPARE(out.value(QStringLiteral("LD_PRELOAD")), QStringLiteral("/usr/lib/libMangoHud.so"));
         QCOMPARE(out.value(QStringLiteral("PYTHONPATH")), QStringLiteral("/opt/user/py"));
         QVERIFY(!out.contains(QStringLiteral("QT_PLUGIN_PATH")));
+        QCOMPARE(out.value(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN")), QStringLiteral("1"));
+    }
+
+    // APPIMAGE without APPDIR: drop markers, but do not wipe user LD_*/PYTHON* entries
+    {
+        QProcessEnvironment src;
+        src.insert(QStringLiteral("APPIMAGE"), QStringLiteral("/opt/Chiron.AppImage"));
+        src.insert(QStringLiteral("LD_PRELOAD"), QStringLiteral("/usr/lib/libMangoHud.so"));
+        src.insert(QStringLiteral("LD_LIBRARY_PATH"), QStringLiteral("/opt/user/lib"));
+        src.insert(QStringLiteral("PYTHONPATH"), QStringLiteral("/opt/user/py"));
+
+        const QProcessEnvironment out = platform::sanitized_linux_child_environment(
+            src, QStringLiteral("/usr/bin/game"), {});
+        QVERIFY(!out.contains(QStringLiteral("APPIMAGE")));
+        QCOMPARE(out.value(QStringLiteral("LD_PRELOAD")), QStringLiteral("/usr/lib/libMangoHud.so"));
+        QCOMPARE(out.value(QStringLiteral("LD_LIBRARY_PATH")), QStringLiteral("/opt/user/lib"));
+        QCOMPARE(out.value(QStringLiteral("PYTHONPATH")), QStringLiteral("/opt/user/py"));
         QCOMPARE(out.value(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN")), QStringLiteral("1"));
     }
 }
