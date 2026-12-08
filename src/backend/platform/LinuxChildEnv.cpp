@@ -106,11 +106,12 @@ QProcessEnvironment sanitized_linux_child_environment(
         // user preloads such as MangoHud are not wiped for every child process.
         if (!clean_appdir.isEmpty()) {
             const QStringList colon_path_vars {
+                QStringLiteral("PATH"),
                 QStringLiteral("LD_LIBRARY_PATH"),
                 QStringLiteral("QT_PLUGIN_PATH"),
                 QStringLiteral("QT_QPA_PLATFORM_PLUGIN_PATH"),
                 QStringLiteral("QML2_IMPORT_PATH"),
-                QStringLiteral("PYTHONHOME"),
+                QStringLiteral("XDG_DATA_DIRS"),
                 QStringLiteral("PYTHONPATH"),
                 QStringLiteral("PERLLIB"),
             };
@@ -118,6 +119,12 @@ QProcessEnvironment sanitized_linux_child_environment(
                 strip_appdir_entries(env, key, clean_appdir, false);
 
             strip_appdir_entries(env, QStringLiteral("LD_PRELOAD"), clean_appdir, true);
+
+            // PYTHONHOME is a single prefix, not a colon-separated list.
+            if (env.contains(QStringLiteral("PYTHONHOME"))
+                && is_inside_appdir(env.value(QStringLiteral("PYTHONHOME")), clean_appdir)) {
+                env.remove(QStringLiteral("PYTHONHOME"));
+            }
         }
     }
 

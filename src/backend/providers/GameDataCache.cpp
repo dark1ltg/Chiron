@@ -235,6 +235,19 @@ void collect_goggame_info_files(const QString& root_dir, QStringList& out)
     }
 }
 
+bool json_truthy_cache(const QJsonValue& value)
+{
+    if (value.isBool())
+        return value.toBool(false);
+    if (value.isDouble())
+        return value.toInt(0) != 0;
+    if (value.isString()) {
+        const QString s = value.toString().trimmed().toLower();
+        return s == QLatin1String("true") || s == QLatin1String("1") || s == QLatin1String("yes");
+    }
+    return false;
+}
+
 void collect_heroic_installed_state(
     const QString& installed_json_path,
     QStringList& out_install_dirs,
@@ -245,13 +258,17 @@ void collect_heroic_installed_state(
         return;
 
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
+    QJsonArray installed;
+    if (doc.isObject())
+        installed = doc.object().value(QStringLiteral("installed")).toArray();
+    else if (doc.isArray())
+        installed = doc.array();
+    else
         return;
 
-    const QJsonArray installed = doc.object().value(QStringLiteral("installed")).toArray();
     for (const QJsonValue& val : installed) {
         const QJsonObject item = val.toObject();
-        if (item.value(QStringLiteral("is_dlc")).toBool(false))
+        if (json_truthy_cache(item.value(QStringLiteral("is_dlc"))))
             continue;
 
         const QString install_path = item.value(QStringLiteral("install_path")).toString().trimmed();
@@ -290,10 +307,18 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
     for (const QString& root : config_roots) {
         config_candidates << (root + QStringLiteral("/Dark1HGL"));
         config_candidates << (root + QStringLiteral("/dark1hgl"));
+        config_candidates << (root + QStringLiteral("/Dark1-HGL"));
+        config_candidates << (root + QStringLiteral("/dark1-hgl"));
         config_candidates << (root + QStringLiteral("/Heroic"));
         config_candidates << (root + QStringLiteral("/heroic"));
     }
-    config_candidates << (paths::homePath() + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
+    {
+        const QByteArray home_env = qgetenv("HOME");
+        const QString real_home = !home_env.isEmpty()
+            ? QString::fromLocal8Bit(home_env)
+            : QDir::homePath();
+        config_candidates << (real_home + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
+    }
 
     QSet<QString> seen_roots;
     QStringList install_dirs;

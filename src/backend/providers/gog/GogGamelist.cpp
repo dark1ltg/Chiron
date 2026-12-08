@@ -505,12 +505,21 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
         }
     }
 
-    const QString flatpak_cfg = paths::homePath()
-        % QLatin1String("/.var/app/")
-        % HEROIC_FLATPAK_PKG
-        % QLatin1String("/config/heroic/");
-    if (QFileInfo::exists(flatpak_cfg) && providers::is_flatpak_app_installed(HEROIC_FLATPAK_PKG))
-        out.flatpak_prefix = QLatin1String("flatpak run ") % HEROIC_FLATPAK_PKG;
+    {
+        const QByteArray home_env = qgetenv("HOME");
+        const QString real_home = !home_env.isEmpty()
+            ? QString::fromLocal8Bit(home_env)
+            : QDir::homePath();
+        const QString flatpak_cfg = real_home
+            % QLatin1String("/.var/app/")
+            % HEROIC_FLATPAK_PKG
+            % QLatin1String("/config/heroic/");
+        if (QFileInfo::exists(flatpak_cfg)
+            && providers::is_flatpak_app_installed(HEROIC_FLATPAK_PKG)
+            && !QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty()) {
+            out.flatpak_prefix = QLatin1String("flatpak run ") % HEROIC_FLATPAK_PKG;
+        }
+    }
 
     if (out.empty()) {
         Log::warning(log_tag, LOGMSG(
@@ -533,18 +542,22 @@ QString launch_prefix_for_root(
     if (is_flatpak_heroic_root(root))
         return launchers.flatpak_prefix;
 
-    if (!launchers.explicit_prefix.isEmpty())
-        return launchers.explicit_prefix;
-
+    // Dark1HGL roots must not be handed to stock Heroic, even when the user set
+    // providers.gog.launch_helper to a stock binary (that was causing "not installed").
     if (is_dark1hgl_config_root(root)) {
         if (!launchers.dark1hgl_prefix.isEmpty())
             return launchers.dark1hgl_prefix;
+        if (!launchers.explicit_prefix.isEmpty())
+            return launchers.explicit_prefix;
         Log::warning(log_tag, LOGMSG(
             "Found Dark1HGL GOG installs under `%1` but no Dark1HGL binary/AppImage was detected; "
             "refusing to launch them with stock Heroic (which would report them as not installed). "
             "Set providers.gog.launch_helper to your Dark1HGL AppImage path.").arg(root));
         return {};
     }
+
+    if (!launchers.explicit_prefix.isEmpty())
+        return launchers.explicit_prefix;
 
     // ~/.config/heroic or ~/.config/Heroic:
     // If Dark1HGL already owns its own ~/.config/dark1hgl library AND stock Heroic is installed,
@@ -568,13 +581,20 @@ QStringList heroic_config_roots()
     for (const QString& root : config_roots) {
         candidates << (root + QStringLiteral("/Dark1HGL"));
         candidates << (root + QStringLiteral("/dark1hgl"));
+        candidates << (root + QStringLiteral("/Dark1-HGL"));
+        candidates << (root + QStringLiteral("/dark1-hgl"));
     }
     for (const QString& root : config_roots) {
         candidates << (root + QStringLiteral("/Heroic"));
         candidates << (root + QStringLiteral("/heroic"));
     }
 
-    candidates << (paths::homePath()
+    // Flatpak host data is under the real $HOME, not CHIRON_HOME/PEGASUS_HOME.
+    const QByteArray home_env = qgetenv("HOME");
+    const QString real_home = !home_env.isEmpty()
+        ? QString::fromLocal8Bit(home_env)
+        : QDir::homePath();
+    candidates << (real_home
         % QLatin1String("/.var/app/")
         % HEROIC_FLATPAK_PKG
         % QLatin1String("/config/heroic"));

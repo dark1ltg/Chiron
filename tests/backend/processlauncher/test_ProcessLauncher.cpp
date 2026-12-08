@@ -479,12 +479,15 @@ void test_ProcessLauncher::heroic_does_not_kill_active_download()
     model::GameFile gamefile(QStringLiteral("/tmp/heroic-download-test"), game);
 
     ProcessLauncher launcher;
-    QSignalSpy spy_finished(&launcher, &ProcessLauncher::processFinished);
+    QSignalSpy spy_err(&launcher, &ProcessLauncher::processLaunchError);
+    QSignalSpy spy_ok(&launcher, &ProcessLauncher::processLaunchOk);
 
     launcher.onLaunchRequested(&gamefile);
-    QVERIFY(spy_finished.count() || spy_finished.wait(5000));
+    QVERIFY(spy_err.count() || spy_err.wait(5000));
+    QCOMPARE(spy_ok.count(), 0);
 
-    // Heroic must remain running so the active download is not interrupted.
+    // Heroic must remain running so the active download is not interrupted,
+    // and Chiron must refuse to start a second instance against a held lock.
     QCOMPARE(heroic_downloading.state(), QProcess::Running);
 
     heroic_downloading.terminate();
@@ -715,12 +718,15 @@ void test_ProcessLauncher::linux_child_env_sanitization()
         src.insert(QStringLiteral("APPIMAGE"), QStringLiteral("/opt/Chiron.AppImage"));
         src.insert(QStringLiteral("ARGV0"), QStringLiteral("/opt/Chiron.AppImage"));
         src.insert(QStringLiteral("QT_QPA_PLATFORMTHEME"), QStringLiteral("gtk3"));
+        src.insert(QStringLiteral("PATH"),
+                   QStringLiteral("/tmp/.mount_Chiron123/usr/bin:/usr/bin:/bin"));
         src.insert(QStringLiteral("LD_LIBRARY_PATH"),
                    QStringLiteral("/tmp/.mount_Chiron123/usr/lib:/opt/user/lib:/tmp/.mount_Chiron123/lib"));
         src.insert(QStringLiteral("LD_PRELOAD"),
                    QStringLiteral("/tmp/.mount_Chiron123/usr/lib/liboverride.so /usr/lib/libMangoHud.so"));
         src.insert(QStringLiteral("PYTHONPATH"),
                    QStringLiteral("/tmp/.mount_Chiron123/usr/lib/python3:/opt/user/py"));
+        src.insert(QStringLiteral("PYTHONHOME"), QStringLiteral("/tmp/.mount_Chiron123/usr"));
         src.insert(QStringLiteral("QT_PLUGIN_PATH"),
                    QStringLiteral("/tmp/.mount_Chiron123/usr/plugins"));
 
@@ -730,9 +736,11 @@ void test_ProcessLauncher::linux_child_env_sanitization()
         QVERIFY(!out.contains(QStringLiteral("APPIMAGE")));
         QVERIFY(!out.contains(QStringLiteral("ARGV0")));
         QVERIFY(!out.contains(QStringLiteral("QT_QPA_PLATFORMTHEME")));
+        QCOMPARE(out.value(QStringLiteral("PATH")), QStringLiteral("/usr/bin:/bin"));
         QCOMPARE(out.value(QStringLiteral("LD_LIBRARY_PATH")), QStringLiteral("/opt/user/lib"));
         QCOMPARE(out.value(QStringLiteral("LD_PRELOAD")), QStringLiteral("/usr/lib/libMangoHud.so"));
         QCOMPARE(out.value(QStringLiteral("PYTHONPATH")), QStringLiteral("/opt/user/py"));
+        QVERIFY(!out.contains(QStringLiteral("PYTHONHOME")));
         QVERIFY(!out.contains(QStringLiteral("QT_PLUGIN_PATH")));
         QCOMPARE(out.value(QStringLiteral("APPIMAGE_EXTRACT_AND_RUN")), QStringLiteral("1"));
     }

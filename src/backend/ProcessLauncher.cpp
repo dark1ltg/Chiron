@@ -184,6 +184,8 @@ QStringList heroic_lock_dirs(const helpers::HeroicLaunchInfo& info)
     const QStringList subdirs {
         QStringLiteral("dark1hgl"),
         QStringLiteral("Dark1HGL"),
+        QStringLiteral("dark1-hgl"),
+        QStringLiteral("Dark1-HGL"),
         QStringLiteral("heroic"),
         QStringLiteral("Heroic"),
     };
@@ -393,7 +395,21 @@ helpers::FlatpakPsState flatpak_heroic_state()
     return helpers::parse_flatpak_ps_output(out, QStringLiteral("com.heroicgameslauncher.hgl"));
 }
 
-void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString& phase)
+bool heroic_profile_still_locked(const helpers::HeroicLaunchInfo& info)
+{
+    if (info.is_flatpak)
+        return flatpak_heroic_state().running;
+
+    for (const QString& dir : heroic_lock_dirs(info)) {
+        const qint64 pid = read_singleton_lock_pid(dir);
+        if (pid > 1 && proc_pid_is_heroic(pid, info.user_data_dir))
+            return true;
+    }
+    return false;
+}
+
+// Returns true when it is safe to start a new Heroic/Dark1HGL process for `info`.
+bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString& phase)
 {
     struct LockTarget {
         qint64 pid;
@@ -556,6 +572,8 @@ void close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
             }
         }
     }
+
+    return !heroic_profile_still_locked(info);
 }
 #endif
 
@@ -778,12 +796,23 @@ ProcessLauncher::ProcessLauncher(QObject* parent)
     : QObject(parent)
     , m_process(nullptr)
     , m_waiting_after_teardown(false)
+#ifdef Q_OS_LINUX
+    , m_launch_preparing(false)
+#endif
 {}
 
 void ProcessLauncher::onLaunchRequested(const model::GameFile* q_gamefile)
 {
     Q_ASSERT(q_gamefile);
 #ifndef Q_OS_ANDROID
+#ifdef Q_OS_LINUX
+    if (m_launch_preparing) {
+        const QString message = LOGMSG("A game launch is already being prepared; ignoring duplicate launch request");
+        Log::warning(message);
+        emit processLaunchError(message);
+        return;
+    }
+#endif
     if (m_process) {
         if (m_process->state() == QProcess::NotRunning) {
             Log::warning(LOGMSG("Cleaning up finished game process before launching"));
@@ -867,6 +896,33 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
 
 #ifndef Q_OS_ANDROID
     Q_ASSERT(!m_process);
+
+#ifdef Q_OS_LINUX
+    m_heroic_launch = helpers::extract_heroic_launch_info(command, args);
+    m_heroic_stdout_buf.clear();
+    m_heroic_fatal_error.clear();
+    m_heroic_abort_triggered = false;
+
+    if (m_heroic_launch.is_heroic_launch) {
+        // Close any pre-existing GUI/tray instance *before* allocating m_process.
+        // close_heroic_instances pumps Qt events while waiting on save-sync; if
+        // m_process already existed in NotRunning state, a re-entered launch
+        // request could afterRun() it mid-setup.
+        m_launch_preparing = true;
+        const bool ready = close_heroic_instances(m_heroic_launch, QStringLiteral("before launch"));
+        m_launch_preparing = false;
+        if (!ready) {
+            const QString message = LOGMSG(
+                "Heroic/Dark1HGL is busy (download or cloud save sync) and still holds its "
+                "session lock; try launching again when that finishes.");
+            Log::warning(message);
+            emit processLaunchError(message);
+            afterRun();
+            return;
+        }
+    }
+#endif
+
     m_process = new QProcess(this);
 
     // set up signals and slots
@@ -881,25 +937,13 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
     m_process->setWorkingDirectory(workdir);
 
 #ifdef Q_OS_LINUX
-    m_heroic_launch = helpers::extract_heroic_launch_info(command, args);
-    m_heroic_stdout_buf.clear();
-    m_heroic_fatal_error.clear();
-    m_heroic_abort_triggered = false;
-
-    if (m_heroic_launch.is_heroic_launch) {
-        // Ensure no pre-existing GUI/tray Heroic or Dark1HGL instance holds the
-        // Electron SingletonLock; otherwise the new --no-gui process exits
-        // immediately while the existing GUI instance stays open after the game.
-        close_heroic_instances(m_heroic_launch, QStringLiteral("before launch"));
-
-        if (m_heroic_launch.is_no_gui) {
-            // Observe stdout/stderr (while forwarding to stderr) so Chiron can
-            // detect headless Dark1HGL/Heroic early-return errors that otherwise
-            // leave Electron alive with no window and deadlock the wait.
-            m_process->setProcessChannelMode(QProcess::MergedChannels);
-            connect(m_process, &QProcess::readyReadStandardOutput,
-                    this, &ProcessLauncher::onHeroicOutputReady);
-        }
+    if (m_heroic_launch.is_heroic_launch && m_heroic_launch.is_no_gui) {
+        // Observe stdout/stderr (while forwarding to stderr) so Chiron can
+        // detect headless Dark1HGL/Heroic early-return errors that otherwise
+        // leave Electron alive with no window and deadlock the wait.
+        m_process->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_process, &QProcess::readyReadStandardOutput,
+                this, &ProcessLauncher::onHeroicOutputReady);
     }
 
     // Chiron ships as an AppImage. Child launchers (Dark1HGL AppImage, Proton,

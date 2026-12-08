@@ -89,6 +89,7 @@ private:
     QString m_heroic_stdout_buf;
     QString m_heroic_fatal_error;
     bool m_heroic_abort_triggered = false;
+    bool m_launch_preparing = false;
 
     void drainHeroicOutput(bool flush_remaining = false);
     void abortStuckHeroicProcess();

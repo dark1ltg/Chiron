@@ -125,8 +125,19 @@ void delete_cached_json(const QString& provider_prefix,
 
 
 #ifdef Q_OS_LINUX
+namespace {
+// Flatpak host data always lives under the real OS home, not PEGASUS_HOME/CHIRON_HOME.
+QString real_home_path()
+{
+    const QByteArray home_env = qgetenv("HOME");
+    if (!home_env.isEmpty())
+        return QString::fromLocal8Bit(home_env);
+    return QDir::homePath();
+}
+} // namespace
+
 QString steam_flatpak_data_dir() {
-    return paths::homePath()
+    return real_home_path()
         % QLatin1String("/.var/app/")
         % STEAM_FLATPAK_PKG
         % QLatin1String("/data/Steam/");
@@ -136,12 +147,12 @@ bool is_flatpak_app_installed(const QString& app_id)
 {
     if (app_id.isEmpty())
         return false;
-    if (QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty())
-        return false;
 
+    // Prefer filesystem detection so Flatpak Steam/Heroic still appear when the
+    // `flatpak` CLI is missing from Chiron's PATH (common inside AppImages).
     QStringList flatpak_roots {
         QStringLiteral("/var/lib/flatpak"),
-        paths::homePath() + QStringLiteral("/.local/share/flatpak"),
+        real_home_path() + QStringLiteral("/.local/share/flatpak"),
     };
     const QString user_dir = qEnvironmentVariable("FLATPAK_USER_DIR");
     if (!user_dir.isEmpty())
