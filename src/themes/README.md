@@ -1,7 +1,7 @@
 # Bundled themes
 
 - **`pegasus-theme-grid`** — default theme, embedded in `themes.qrc` (`:/themes/...`).
-- **Filesystem themes** below are shipped in the AppImage / install under
+- **Filesystem themes** below ship in the **0.2.13+ AppImage** / install tree under
   `share/chiron/themes/<name>/` and show up in **Settings → Theme**.
 
 | Folder | Upstream |
@@ -22,6 +22,7 @@
 Each theme keeps its own upstream license/attribution files when present.
 See `THIRD_PARTY_NOTICES.md` for the full attribution table.
 
-Helper scripts under a theme's `tools/` directory are not installed into
-`share/chiron/themes` (dev-only). The next AppImage release will include these
-bundled themes; they are already on `main` for source builds.
+Helper scripts under a theme's `tools/` directory are **not** installed into
+`share/chiron/themes` (dev-only packaging). Theme selection stores a stable
+`share/chiron/themes/<name>/` key so AppImage remount paths under `/tmp/.mount_…`
+do not break the chosen theme after an upgrade.

@@ -1,12 +1,10 @@
 ![screenshot](.meta/screenshot.jpg)
 
-# Grid theme for Pegasus
+# Grid theme (Chiron default)
 
-The default theme of the [Pegasus](http://pegasus-frontend.org) frontend, vendored directly into the Chiron source tree (originally [mmatyas/pegasus-theme-grid](https://github.com/mmatyas/pegasus-theme-grid), commit `5951db6`) and maintained here.
+The default theme for **Chiron**, vendored into this source tree from the upstream [Pegasus Grid theme](https://github.com/mmatyas/pegasus-theme-grid) (originally [mmatyas/pegasus-theme-grid](https://github.com/mmatyas/pegasus-theme-grid), commit `5951db6`) and maintained here.
 
-## Installation
-
-This theme comes preinstalled with the official releases of Pegasus. If you wish to install a copy of it manually, just [download](https://github.com/mmatyas/pegasus-theme-9999999-in-1/archive/master.zip) and extract it to your [theme directory](http://pegasus-frontend.org/docs/user-guide/installing-themes). You can then select the theme in the settings menu of Pegasus.
+It is embedded via `themes.qrc` (`:/themes/...`) and ships with every Chiron AppImage and source build. You can also keep using other [Pegasus-compatible themes](https://pegasus-frontend.org/themes/) by installing them under `~/.config/chiron/themes/` — see the main [Chiron README](../../../README.md) and [`../README.md`](../README.md).
 
 ## License
 

@@ -1,7 +1,7 @@
 contact_links:
-  - name: 🎧 Discord Server
-    url: https://discord.gg/KTtzP6y
-    about: Would you like to chat with us? Feel free to join our Discord community!
-  - name: 🕹️ RetroPie forum thread
-    url: https://retropie.org.uk/forum/topic/9598/announcing-pegasus-frontend
-    about: Tinkering with Raspberries and other board computers? Take a look at this thread!
+  - name: 📦 Latest AppImage / source release
+    url: https://github.com/dark1ltg/Chiron/releases/latest
+    about: Download Chiron 0.2.13+ (Linux x86_64 AppImage and full source archive).
+  - name: 📝 Changelog
+    url: https://github.com/dark1ltg/Chiron/blob/main/CHANGELOG.md
+    about: See what changed in recent Chiron releases.

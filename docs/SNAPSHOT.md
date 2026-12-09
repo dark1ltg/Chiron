@@ -23,38 +23,46 @@ Chiron brings your emulators, Steam games, Lutris games, and GOG collection toge
 
 ## Why Chiron
 
-- **One library for everything.** Retro emulators, Steam (including Flatpak Steam), Lutris, and GOG all show up side by side, with box art, descriptions, and videos when you have them.
+- **One library for everything.** Retro emulators (EmulationStation), Steam (native and Flatpak), Lutris (native and Flatpak), and GOG all show up side by side, with box art, descriptions, and videos when you have them.
 - **Made for the big screen.** Navigate the whole thing with a gamepad or keyboard. Remap any button to suit you.
 - **GOG that just works.** Chiron finds your GOG games whether they were installed natively or through Heroic or Dark1HGL, and launches them straight into the game without opening a launcher window. Your favorites and play time follow the game, no matter how it was installed.
 - **Always up to date.** Chiron notices when your games or settings change and refreshes your library on its own. Favorites for games on a drive that is not plugged in are kept safe until it comes back.
 - **Tracks your play time.** See how long you have spent in every game, and what you played last.
-- **Make it yours.** Chiron works with the huge catalog of community [Pegasus themes](https://pegasus-frontend.org/themes/), so you can change the whole look in a minute.
+- **Make it yours.** Chiron ships a curated set of community themes in the AppImage, and still works with the huge catalog of [Pegasus themes](https://pegasus-frontend.org/themes/).
 - **Nothing to install.** Download one file, make it executable, and run it. Your settings live in `~/.config/chiron`, and Chiron stays out of the rest of your system.
 
 ## Get started
 
 ```sh
-chmod +x Chiron-*-x86_64.AppImage
-./Chiron-*-x86_64.AppImage
+chmod +x Chiron-0.2.13-x86_64.AppImage
+./Chiron-0.2.13-x86_64.AppImage
 ```
 
-Grab the latest AppImage from [Releases](https://github.com/dark1ltg/Chiron/releases/latest). Every release also includes the full source code.
+Grab the latest AppImage (and the matching full source archive) from [Releases](https://github.com/dark1ltg/Chiron/releases/latest).
 
 <details>
-<summary><strong>Technical details</strong> (settings, themes, building from source)</summary>
+<summary><strong>Technical details</strong> (settings, themes, logs, building from source)</summary>
 
 ### GOG settings
 
-Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically. If you keep your games somewhere unusual, or want to choose a specific Heroic or Dark1HGL for launching, add this to `~/.config/chiron/settings.txt`:
+Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available). If you keep your games somewhere unusual, or want to choose a specific Heroic or Dark1HGL for launching, add this to `~/.config/chiron/settings.txt`:
 
 ```
 providers.gog.directories: /path/to/extra/gog/root
 providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 ```
 
+### Steam, Lutris, and EmulationStation
+
+- **Steam** — native `~/.local/share/Steam` / `~/.steam/steam` and Flatpak `com.valvesoftware.Steam` when `flatpak` is on the host.
+- **Lutris** — prefers a data directory that actually contains `pga.db` (so an empty native stub does not hide Flatpak Lutris under `~/.var/app/net.lutris.Lutris/…`).
+- **EmulationStation** — set a custom config root with `providers.es2.installdir` (leading `~` is expanded).
+
+Optional portable/home override: set `CHIRON_HOME` (or legacy `PEGASUS_HOME`). Flatpak host library paths still use the real `$HOME`.
+
 ### Themes
 
-Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). Pick them under **Settings → Theme**.
+Chiron ships the default **Pegasus Grid** theme plus curated community themes in the AppImage under `share/chiron/themes/` (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). Pick them under **Settings → Theme**. See [`src/themes/README.md`](src/themes/README.md) and [`src/themes/THIRD_PARTY_NOTICES.md`](src/themes/THIRD_PARTY_NOTICES.md).
 
 You can still add more:
 
@@ -69,6 +77,13 @@ Already use Pegasus themes? Link them instead of copying:
 mkdir -p ~/.config/chiron/themes
 ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTheme
 ```
+
+### Logs and config
+
+- Config: `~/.config/chiron/`
+- Cache: `~/.cache/chiron/`
+- Last-run log: `~/.config/chiron/lastrun.log`
+- Portable / AppImage-local config: `<directory of the AppImage>/config/lastrun.log` when running in portable mode
 
 ### Building from source
 
@@ -92,7 +107,9 @@ If you start from a release `Chiron-*-source.tar.gz`, all submodules are already
 
 ## About
 
-Chiron is a Linux-focused fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend), released under the GPLv3 ([LICENSE.md](LICENSE.md)). Not affiliated with Pegasus Frontend or GOG.
+Chiron is a Linux-focused fork of [Pegasus Frontend](https://github.com/mmatyas/pegasus-frontend), released under the GPLv3 ([LICENSE.md](LICENSE.md)). Not affiliated with Pegasus Frontend or GOG. Supported artifact: **Linux x86_64 AppImage** (plus the bundled source archive on each GitHub Release).
+
+UI translations live in the `lang/` git submodule (upstream Pegasus locale sources); see that submodule’s README for the translation workflow.
 
 ---
 

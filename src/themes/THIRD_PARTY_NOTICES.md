@@ -1,6 +1,7 @@
 # Third-party theme notices
 
-Chiron bundles community Pegasus themes under `share/chiron/themes/`.
+Chiron bundles community Pegasus-format themes under `share/chiron/themes/`
+in the **0.2.13+** AppImage and install tree (and on `main` for source builds).
 Each theme remains the work of its upstream authors. Where a theme directory
 already contains a `LICENSE` / `COPYING` file, that file is authoritative.
 Themes without a vendored license file are still attributed to their upstream

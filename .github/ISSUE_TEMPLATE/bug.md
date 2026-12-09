@@ -3,28 +3,29 @@ name: 🐜 Bug report
 about: Something that's supposed to work does not work or the program crashes.
 ---
 
-Hi, and thanks for reporting errors! You can help us locating the bug even more by providing detailed information in the sections below:
+Hi, and thanks for reporting errors! You can help us locate the bug by filling in the sections below:
 
 ### The issue
 
-Describe here what you've tried to do, what you've expected to see and what actually happens. If necessary, describe step-by-step the way to reproduce the problem.
+Describe what you tried to do, what you expected, and what actually happens. If necessary, give step-by-step reproduction.
 
 ### System info
 
-Pegasus is available for many platforms, so please describe here where exactly you're using it, eg. "Windows 10 build 1234" or "Ubuntu 12.34". If it's not a desktop computer, or you see graphical glitches, please mention your hardware too, eg. "Debian Buster on a Raspberry Pi 4 with 2GB RAM", "Android 10 on SomePhone XY7", etc.
+Chiron’s supported release artifact is the **Linux x86_64 AppImage**. Please say which distro/version you run it on (for example “Ubuntu 24.04”, “Fedora 41”, “Steam Deck / SteamOS”), and mention relevant hardware if graphics or gamepad related (GPU, controller).
 
-### Pegasus version
+### Chiron version
 
-When you open the main menu of Pegasus you can see it in the bottom left corner of the screen. Also, have you tried the latest version? It might already have a fix for the problem!
+Open the main menu — the version is shown in the bottom-left corner. Also say whether you tried the [latest release](https://github.com/dark1ltg/Chiron/releases/latest); it may already include a fix.
 
-### Pegasus log
+Useful build identifiers:
 
-You can find a log file with detailed information about the launch of Pegasus under the following locations:
+- AppImage file name (for example `Chiron-0.2.13-x86_64.AppImage`)
+- Or a source build: git commit / `git describe`
 
-- Windows: `C:\Users\[username]\AppData\Local\pegasus-frontend\lastrun.log`
-- Linux: `~/.config/pegasus-frontend/lastrun.log`
-- macOS: `~/Library/Preferences/pegasus-frontend/lastrun.log`
-- Android: `<storage>/pegasus-frontend/lastrun.log`
-- portable mode: `<directory of the program>/config/lastrun.log`
+### Chiron log
 
-If possible, please attach the file to this bug report.
+Attach `lastrun.log` if you can. Locations:
+
+- Linux: `~/.config/chiron/lastrun.log`
+- Portable mode: `<directory of the AppImage>/config/lastrun.log`
+- With `CHIRON_HOME` / `PEGASUS_HOME` set: `$CHIRON_HOME/.config/chiron/lastrun.log` (or the equivalent under that home override)
