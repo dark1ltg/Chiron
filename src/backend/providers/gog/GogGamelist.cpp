@@ -519,9 +519,10 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
             % HEROIC_FLATPAK_PKG
             % QLatin1String("/config/heroic/");
         if (QFileInfo::exists(flatpak_cfg)
-            && providers::is_flatpak_app_installed(HEROIC_FLATPAK_PKG)
-            && providers::is_flatpak_cli_available()) {
-            out.flatpak_prefix = QLatin1String("flatpak run ") % HEROIC_FLATPAK_PKG;
+            && providers::is_flatpak_app_installed(HEROIC_FLATPAK_PKG)) {
+            const QString flatpak = providers::flatpak_cli_path();
+            if (!flatpak.isEmpty())
+                out.flatpak_prefix = ::utils::escape_command(flatpak) % QLatin1String(" run ") % HEROIC_FLATPAK_PKG;
         }
     }
 
@@ -546,15 +547,27 @@ QString launch_prefix_for_root(
     if (is_flatpak_heroic_root(root))
         return launchers.flatpak_prefix;
 
-    // Dark1HGL roots must not be handed to stock Heroic. Prefer the user's
-    // providers.gog.launch_helper when set (they may pin a specific Dark1HGL
-    // AppImage); otherwise use auto-discovered Dark1HGL. Never fall through to
-    // stock Heroic for these roots (that was causing "not installed").
+    // Dark1HGL roots must not be handed to stock Heroic (that reports "not installed").
+    // Honor providers.gog.launch_helper only when it looks like Dark1HGL; otherwise
+    // prefer auto-discovered Dark1HGL over a stock override.
     if (is_dark1hgl_config_root(root)) {
-        if (!launchers.explicit_prefix.isEmpty())
+        const auto prefix_looks_dark1hgl = [](const QString& prefix) {
+            const QStringList tokens = ::utils::tokenize_command(prefix);
+            if (tokens.isEmpty())
+                return false;
+            return name_looks_like_dark1hgl(QFileInfo(tokens.first()).fileName());
+        };
+        if (!launchers.explicit_prefix.isEmpty() && prefix_looks_dark1hgl(launchers.explicit_prefix))
             return launchers.explicit_prefix;
-        if (!launchers.dark1hgl_prefix.isEmpty())
+        if (!launchers.dark1hgl_prefix.isEmpty()) {
+            if (!launchers.explicit_prefix.isEmpty()
+                && !prefix_looks_dark1hgl(launchers.explicit_prefix)) {
+                Log::warning(log_tag, LOGMSG(
+                    "`providers.gog.launch_helper` does not look like Dark1HGL; "
+                    "using auto-discovered Dark1HGL for `%1` instead.").arg(root));
+            }
             return launchers.dark1hgl_prefix;
+        }
         Log::warning(log_tag, LOGMSG(
             "Found Dark1HGL GOG installs under `%1` but no Dark1HGL binary/AppImage was detected; "
             "refusing to launch them with stock Heroic (which would report them as not installed). "
@@ -565,15 +578,13 @@ QString launch_prefix_for_root(
     if (!launchers.explicit_prefix.isEmpty())
         return launchers.explicit_prefix;
 
-    // ~/.config/heroic or ~/.config/Heroic:
-    // If Dark1HGL already owns its own ~/.config/dark1hgl library AND stock Heroic is installed,
-    // use stock Heroic for ~/.config/heroic-only entries. Otherwise prefer Dark1HGL (pinned to
-    // this exact config root via --user-data-dir so Dark1HGL reads this installed.json).
-    if (!launchers.dark1hgl_prefix.isEmpty()) {
-        if (dark1hgl_root_has_games && !launchers.stock_prefix.isEmpty())
-            return launchers.stock_prefix;
+    // Prefer Dark1HGL whenever it is available. It is pinned to this exact config
+    // root via --user-data-dir, so ~/.config/heroic entries still resolve correctly.
+    // Forcing stock Heroic whenever a Dark1HGL library also exists misroutes games
+    // that Dark1HGL still owns under the heroic config path.
+    Q_UNUSED(dark1hgl_root_has_games);
+    if (!launchers.dark1hgl_prefix.isEmpty())
         return launchers.dark1hgl_prefix;
-    }
 
     return launchers.stock_prefix;
 }

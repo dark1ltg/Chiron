@@ -53,15 +53,16 @@ std::vector<SteamInstallation> find_steam_installations()
 
 #ifdef Q_OS_LINUX
     const QString flatpak_pkg = QStringLiteral("com.valvesoftware.Steam");
-    // Index Flatpak Steam only when `flatpak` can actually launch it. FS-only
-    // detection without the CLI would cache dead `flatpak run …` commands
-    // (common inside AppImages).
-    if (providers::is_flatpak_app_installed(flatpak_pkg)
-        && providers::is_flatpak_cli_available()) {
-        candidates.push_back({
-            providers::steam_flatpak_data_dir(),
-            QStringLiteral("flatpak run ") + flatpak_pkg,
-        });
+    // Index Flatpak Steam when the host `flatpak` binary exists (PATH or
+    // well-known absolute path). AppImages often strip PATH.
+    if (providers::is_flatpak_app_installed(flatpak_pkg)) {
+        const QString flatpak = providers::flatpak_cli_path();
+        if (!flatpak.isEmpty()) {
+            candidates.push_back({
+                providers::steam_flatpak_data_dir(),
+                flatpak + QStringLiteral(" run ") + flatpak_pkg,
+            });
+        }
     }
 #endif // linux
 

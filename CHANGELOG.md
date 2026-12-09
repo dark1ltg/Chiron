@@ -18,8 +18,12 @@ All notable changes to **Chiron** are documented here.
 - **Build-tree theme sync is build-time**: bundled themes re-copy on `cmake --build` when sources change (not configure-only)
 - **PlayHub**: drop unused `QtQuick.Particles` import
 - **Headless Heroic watchdog**: Electron/CEF games count as the running game; post-game cloud save-sync/downloads block force-close; abort cleans store-runner children
-- **`providers.gog.launch_helper`**: honored for Dark1HGL config roots over auto-discovered Dark1HGL
-- **Flatpak launches**: require the `flatpak` CLI before emitting/caching `flatpak run …` (Steam + GOG + game-index cache)
+- **Pre-launch Heroic close**: leave the profile alone when a game is still running (native + Flatpak)
+- **Legendary `sync-saves`**: treated as cloud save sync (same as gogdl `save-sync`)
+- **Watchdog 120s budget**: restarts after cloud sync so long pre-launch syncs do not abort before the game starts
+- **Electron games under `~/Games/Heroic/`**: no longer misclassified as Heroic helpers; ignore bash/wineboot/python store wrappers
+- **GOG launch routing**: Dark1HGL roots ignore stock `launch_helper`; prefer Dark1HGL (with `--user-data-dir`) over forcing stock Heroic for `~/.config/heroic`
+- **Flatpak CLI**: resolve `/usr/bin/flatpak` when AppImage PATH is stripped; Lutris Flatpak library indexed; Lutris binary presence fingerprinted in the game-index cache
 - **9999999-in-1 Polystation**: Linux case-correct `select.wav` reference; picker name no longer ends in `-dev`
 - Reprise packaging no longer installs its `tools/` helper scripts into the AppImage/data dir
 

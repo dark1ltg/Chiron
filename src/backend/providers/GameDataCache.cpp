@@ -571,6 +571,15 @@ void add_native_gog_fingerprints(QJsonArray& out, const providers::Provider* con
 
 void add_lutris_fingerprints(QJsonArray& out)
 {
+    QJsonObject runtime_obj;
+    runtime_obj[QStringLiteral("lutris_bin")] = QStandardPaths::findExecutable(QStringLiteral("lutris"));
+#ifdef Q_OS_LINUX
+    runtime_obj[QStringLiteral("flatpak_lutris_installed")] =
+        providers::is_flatpak_app_installed(QStringLiteral("net.lutris.Lutris"));
+    runtime_obj[QStringLiteral("flatpak_cli")] = providers::flatpak_cli_path();
+#endif
+    out.append(runtime_obj);
+
     const QStringList data_roots = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
     for (const QString& root_path : data_roots) {
         const QString lutris_dir = root_path + QLatin1String("/lutris");
@@ -579,6 +588,19 @@ void add_lutris_fingerprints(QJsonArray& out)
         add_file_fingerprint(out, lutris_dir + QLatin1String("/pga.db"));
         add_file_fingerprint(out, lutris_dir + QLatin1String("/pga.db-wal"));
     }
+
+#ifdef Q_OS_LINUX
+    const QByteArray home_env = qgetenv("HOME");
+    const QString real_home = !home_env.isEmpty()
+        ? QString::fromLocal8Bit(home_env)
+        : QDir::homePath();
+    const QString flatpak_db = real_home
+        + QStringLiteral("/.var/app/net.lutris.Lutris/data/lutris/pga.db");
+    if (QFileInfo::exists(flatpak_db)) {
+        add_file_fingerprint(out, flatpak_db);
+        add_file_fingerprint(out, flatpak_db + QStringLiteral("-wal"));
+    }
+#endif
 }
 
 void add_es2_fingerprints(QJsonArray& out, const providers::Provider* const es2_provider)
@@ -647,14 +669,26 @@ bool cached_launch_commands_valid(const QJsonArray& games)
         if (tokens.isEmpty())
             continue;
         const QString& cmd = tokens.first();
-        // `flatpak run …` is not an absolute path, but still needs the CLI on PATH.
-        if (cmd.compare(QLatin1String("flatpak"), Qt::CaseInsensitive) == 0) {
+        // `flatpak run …` — accept PATH or well-known absolute CLI paths.
+        if (cmd.compare(QLatin1String("flatpak"), Qt::CaseInsensitive) == 0
+            || QFileInfo(cmd).fileName().compare(QLatin1String("flatpak"), Qt::CaseInsensitive) == 0) {
 #ifdef Q_OS_LINUX
             if (!providers::is_flatpak_cli_available()) {
                 Log::info(LOGMSG("Ignoring game index cache: cached Flatpak launch but `flatpak` CLI is missing"));
                 return false;
             }
+            if (QFileInfo(cmd).isAbsolute() && !QFileInfo(cmd).isExecutable()) {
+                Log::info(LOGMSG("Ignoring game index cache: cached Flatpak CLI missing (`%1`)").arg(cmd));
+                return false;
+            }
 #endif
+            continue;
+        }
+        if (cmd.compare(QLatin1String("lutris"), Qt::CaseInsensitive) == 0) {
+            if (QStandardPaths::findExecutable(QStringLiteral("lutris")).isEmpty()) {
+                Log::info(LOGMSG("Ignoring game index cache: cached Lutris launch but `lutris` is missing"));
+                return false;
+            }
             continue;
         }
         // Skip template variables like {file.path} or relative commands resolved via PATH/basedir.

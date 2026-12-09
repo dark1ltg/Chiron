@@ -166,9 +166,29 @@ bool is_flatpak_app_installed(const QString& app_id)
     return false;
 }
 
+QString flatpak_cli_path()
+{
+    const QString from_path = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
+    if (!from_path.isEmpty())
+        return from_path;
+
+    // AppImages often ship a stripped PATH; still use the host CLI when present.
+    static const QStringList well_known {
+        QStringLiteral("/usr/bin/flatpak"),
+        QStringLiteral("/usr/local/bin/flatpak"),
+        QStringLiteral("/bin/flatpak"),
+    };
+    for (const QString& candidate : well_known) {
+        const QFileInfo fi(candidate);
+        if (fi.exists() && fi.isExecutable())
+            return candidate;
+    }
+    return {};
+}
+
 bool is_flatpak_cli_available()
 {
-    return !QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty();
+    return !flatpak_cli_path().isEmpty();
 }
 #endif // Q_OS_LINUX
 
@@ -183,12 +203,12 @@ QString find_steam_call()
 
 #ifdef Q_OS_LINUX
     const QString flatpak_data_dir = steam_flatpak_data_dir();
-    // Library discovery can use FS-only Flatpak detection; launch commands need
-    // the `flatpak` CLI on PATH (often missing inside AppImages).
+    // Prefer an absolute flatpak path so AppImages with a stripped PATH still launch.
     if (is_flatpak_app_installed(STEAM_FLATPAK_PKG)
-        && is_flatpak_cli_available()
         && QFileInfo::exists(flatpak_data_dir + QLatin1String("steamapps"))) {
-        return QLatin1String("flatpak run ") % STEAM_FLATPAK_PKG;
+        const QString flatpak = flatpak_cli_path();
+        if (!flatpak.isEmpty())
+            return ::utils::escape_command(flatpak) % QLatin1String(" run ") % STEAM_FLATPAK_PKG;
     }
 #endif
 

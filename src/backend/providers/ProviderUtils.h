@@ -42,6 +42,7 @@ void delete_cached_json(const QString& provider_prefix,
 QString steam_flatpak_data_dir();
 bool is_flatpak_app_installed(const QString& app_id);
 bool is_flatpak_cli_available();
+QString flatpak_cli_path();
 #endif // Q_OS_LINUX
 QString find_steam_call();
 QString html_to_plain_text(const QString& raw);

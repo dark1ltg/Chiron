@@ -492,6 +492,14 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                 continue;
             }
 
+            // Never tear down a profile that is mid-game (GUI Heroic/Dark1HGL).
+            if (heroic_has_game_like_descendant(target.pid)) {
+                Log::warning(LOGMSG(
+                    "Heroic/Dark1HGL pid %1 still has a running game (%2); leaving it running")
+                    .arg(target.pid).arg(phase));
+                continue;
+            }
+
             if (::kill(static_cast<pid_t>(target.pid), SIGTERM) == 0) {
                 Log::info(LOGMSG("Closing Heroic/Dark1HGL instance (%1, pid %2)").arg(phase).arg(target.pid));
                 signaled_pids.push_back(target.pid);
@@ -508,6 +516,10 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                 if (::kill(static_cast<pid_t>(target.pid), 0) == 0 && proc_pid_is_heroic(target.pid, info.user_data_dir)) {
                     if (active_heroic_transfer_kind(target.pid) != helpers::HeroicTransferKind::None) {
                         Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 started a transfer during shutdown; skipping SIGKILL").arg(target.pid));
+                        continue;
+                    }
+                    if (heroic_has_game_like_descendant(target.pid)) {
+                        Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 started a game during shutdown; skipping SIGKILL").arg(target.pid));
                         continue;
                     }
                     Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 did not exit on SIGTERM; sending SIGKILL").arg(target.pid));
@@ -538,6 +550,7 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
         const helpers::FlatpakPsState fp_state = flatpak_heroic_state();
         if (fp_state.running) {
             bool transfer_active = false;
+            bool game_active = false;
             for (qint64 fp_pid : fp_state.pids) {
                 helpers::HeroicTransferKind transfer = active_heroic_transfer_kind(fp_pid);
                 if (transfer == helpers::HeroicTransferKind::SaveSync) {
@@ -567,9 +580,17 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                     transfer_active = true;
                     break;
                 }
+
+                if (heroic_has_game_like_descendant(fp_pid)) {
+                    Log::warning(LOGMSG(
+                        "Flatpak Heroic pid %1 still has a running game (%2); leaving it running")
+                        .arg(fp_pid).arg(phase));
+                    game_active = true;
+                    break;
+                }
             }
 
-            if (!transfer_active && flatpak_heroic_state().running) {
+            if (!transfer_active && !game_active && flatpak_heroic_state().running) {
                 Log::info(LOGMSG("Closing Flatpak Heroic instance (%1)").arg(phase));
                 QProcess kill_proc;
                 const QString cmd = QStringLiteral("flatpak");
@@ -755,7 +776,8 @@ HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
 
     for (int i = tool_idx + 1; i < argv.size(); ++i) {
         const QString arg = argv.at(i).trimmed().toLower();
-        if (arg == QLatin1String("save-sync"))
+        // gogdl uses save-sync; legendary uses sync-saves.
+        if (arg == QLatin1String("save-sync") || arg == QLatin1String("sync-saves"))
             return HeroicTransferKind::SaveSync;
         if (arg == QLatin1String("download")
             || arg == QLatin1String("install")
@@ -787,31 +809,59 @@ bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm
             || s == QLatin1String("broker")
             || s.endsWith(QLatin1String("-broker"));
     };
+    // Short-lived wrappers / unix utilities during Proton/Wine startup must not
+    // arm the 10s post-game idle timer, and must not block pre-launch close
+    // (Heroic helpers often keep a `sleep` loop in tests and idle scripts).
+    const auto is_transient_launch_noise = [](const QString& s) {
+        return s == QLatin1String("bash")
+            || s == QLatin1String("sh")
+            || s == QLatin1String("dash")
+            || s == QLatin1String("zsh")
+            || s == QLatin1String("sleep")
+            || s == QLatin1String("true")
+            || s == QLatin1String("false")
+            || s == QLatin1String("cat")
+            || s == QLatin1String("tee")
+            || s == QLatin1String("wineboot")
+            || s == QLatin1String("start.exe")
+            || s.startsWith(QLatin1String("python"));
+    };
 
     if (is_store_runner(exe_name) || is_store_runner(comm))
         return false;
     if (is_electron_runtime_noise(exe_name) || is_electron_runtime_noise(comm))
         return false;
-
-    const auto argv_mentions_heroic = [&argv]() {
-        for (const QString& arg : argv) {
-            const QString lower = arg.toLower();
-            if (lower.contains(QLatin1String("heroic"))
-                || lower.contains(QLatin1String("dark1hgl"))
-                || lower.contains(QLatin1String("dark1-hgl"))) {
-                return true;
-            }
-        }
+    if (is_transient_launch_noise(exe_name) || is_transient_launch_noise(comm))
         return false;
+
+    // python/env wrappers running legendary/gogdl/nile are store tools, not games.
+    for (const QString& arg : argv) {
+        const QString base = QFileInfo(arg).fileName().toLower();
+        if (base.contains(QLatin1String("gogdl"))
+            || base.contains(QLatin1String("legendary"))
+            || base.contains(QLatin1String("nile"))
+            || base.contains(QLatin1String("aria2c"))) {
+            return false;
+        }
+    }
+
+    // Heroic/Dark1HGL Electron helpers: match the *binary basename* only.
+    // Do not scan full argv paths — games under ~/Games/Heroic/<title>/ would
+    // false-positive and look like helpers.
+    const auto argv0_is_heroic_launcher = [&argv]() {
+        if (argv.isEmpty())
+            return false;
+        const QString base = QFileInfo(argv.first()).fileName().toLower();
+        return base.contains(QLatin1String("heroic"))
+            || base.contains(QLatin1String("dark1hgl"))
+            || base.contains(QLatin1String("dark1-hgl"));
     };
 
-    // Do not treat Heroic's own Electron/CEF helpers as the game. A real Electron/CEF
-    // title under the same tree has game argv and must keep the watchdog waiting.
     const bool looks_electron = exe_name.contains(QLatin1String("electron"))
         || comm.contains(QLatin1String("electron"))
         || exe_name.contains(QLatin1String("cef"))
         || comm.contains(QLatin1String("cef"));
-    if (looks_electron && argv_mentions_heroic())
+    if (looks_electron && argv0_is_heroic_launcher())
         return false;
 
     return true;
@@ -985,8 +1035,8 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
         m_launch_preparing = false;
         if (!ready) {
             const QString message = LOGMSG(
-                "Heroic/Dark1HGL is busy (download or cloud save sync) and still holds its "
-                "session lock; try launching again when that finishes.");
+                "Heroic/Dark1HGL is busy (game running, download, or cloud save sync) and still "
+                "holds its session lock; try launching again when that finishes.");
             Log::warning(message);
             emit processLaunchError(message);
             afterRun();
@@ -1166,10 +1216,13 @@ void ProcessLauncher::onTeardownComplete()
 
             const qint64 heroic_pid = m_process ? m_process->processId() : 0;
             // Never force-close while cloud save-sync / downloads are still running.
+            // Also restart the "no game seen" budget so a long pre-launch sync does
+            // not burn the 120s window before the real game process appears.
             const bool transfer_active = heroic_pid > 1
                 && active_heroic_transfer_kind(heroic_pid) != helpers::HeroicTransferKind::None;
             if (transfer_active) {
                 post_game_idle.invalidate();
+                overall_timer.restart();
                 continue;
             }
             if (heroic_pid > 1 && heroic_has_game_like_descendant(heroic_pid)) {

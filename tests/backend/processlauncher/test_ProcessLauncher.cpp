@@ -328,6 +328,12 @@ void test_ProcessLauncher::heroic_transfer_argv_classification()
         QStringLiteral("download"), QStringLiteral("1207664643"),
     }), HeroicTransferKind::Download);
 
+    // Legendary uses sync-saves (not gogdl's save-sync).
+    QCOMPARE(helpers::classify_heroic_transfer_argv({
+        QStringLiteral("/opt/heroic/resources/app.asar.unpacked/build/bin/linux/legendary"),
+        QStringLiteral("sync-saves"), QStringLiteral("SomeGame"),
+    }), HeroicTransferKind::SaveSync);
+
     QCOMPARE(helpers::classify_heroic_transfer_argv({
         QStringLiteral("/usr/bin/aria2c"),
         QStringLiteral("https://example.invalid/game.bin"),
@@ -363,7 +369,13 @@ void test_ProcessLauncher::heroic_game_like_descendant_classification()
         QStringLiteral("electron"),
         { QStringLiteral("/home/matt/Games/SomeGame/game"), QStringLiteral("--type=renderer") }));
 
-    // Heroic's own Electron helper
+    // Electron game installed under the default ~/Games/Heroic/ tree must still count
+    QVERIFY(helpers::heroic_descendant_is_game_like(
+        QStringLiteral("electron"),
+        QStringLiteral("electron"),
+        { QStringLiteral("/home/matt/Games/Heroic/SomeGame/game"), QStringLiteral("--type=renderer") }));
+
+    // Heroic's own Electron helper (argv0 basename is heroic)
     QVERIFY(!helpers::heroic_descendant_is_game_like(
         QStringLiteral("electron"),
         QStringLiteral("electron"),
@@ -376,6 +388,19 @@ void test_ProcessLauncher::heroic_game_like_descendant_classification()
     QVERIFY(!helpers::heroic_descendant_is_game_like(
         QStringLiteral("aria2c"), QStringLiteral("aria2c"),
         { QStringLiteral("/usr/bin/aria2c") }));
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("python3"), QStringLiteral("python3"),
+        { QStringLiteral("python3"), QStringLiteral("/opt/legendary"), QStringLiteral("sync-saves") }));
+
+    // Transient Proton/Wine launch noise / idle helpers
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("bash"), QStringLiteral("bash"),
+        { QStringLiteral("/bin/bash"), QStringLiteral("/tmp/run.sh") }));
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("sleep"), QStringLiteral("sleep"),
+        { QStringLiteral("sleep"), QStringLiteral("0.1") }));
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("wineboot"), QStringLiteral("wineboot"), {}));
 
     // Chromium runtime noise
     QVERIFY(!helpers::heroic_descendant_is_game_like(

@@ -21,10 +21,12 @@
 #include "Paths.h"
 #include "model/gaming/Assets.h"
 #include "model/gaming/Game.h"
+#include "providers/ProviderUtils.h"
 #include "providers/SearchContext.h"
 #include "utils/SqliteDb.h"
 #include "utils/StdHelpers.h"
 
+#include <QFileInfo>
 #include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -50,7 +52,32 @@ QString find_datadir()
         return user_root;
 #endif
 
+#ifdef Q_OS_LINUX
+    // Flatpak Lutris when Chiron runs as AppImage/native outside the sandbox.
+    const QByteArray home_env = qgetenv("HOME");
+    const QString real_home = !home_env.isEmpty()
+        ? QString::fromLocal8Bit(home_env)
+        : paths::homePath();
+    const QString flatpak_lutris = real_home
+        + QStringLiteral("/.var/app/net.lutris.Lutris/data/lutris/");
+    if (QFileInfo::exists(flatpak_lutris))
+        return flatpak_lutris;
+#endif
+
     return {};
+}
+
+QString lutris_launch_prefix(const QString& datadir)
+{
+#ifdef Q_OS_LINUX
+    if (datadir.contains(QStringLiteral("/.var/app/net.lutris.Lutris/"))) {
+        const QString flatpak = providers::flatpak_cli_path();
+        if (!flatpak.isEmpty())
+            return flatpak + QStringLiteral(" run net.lutris.Lutris");
+    }
+#endif
+    Q_UNUSED(datadir);
+    return QStringLiteral("lutris");
 }
 
 QString find_assetdir()
@@ -234,8 +261,10 @@ Provider& LutrisProvider::run(SearchContext& sctx)
         sctx.game_add_to(game, target_collection);
 
         game.setTitle(title);
-        if (game.launchCmd().isEmpty())
-            game.setLaunchCmd(QLatin1String("lutris rungameid/") + id_str);
+        if (game.launchCmd().isEmpty()) {
+            const QString prefix = lutris_launch_prefix(datadir);
+            game.setLaunchCmd(prefix % QLatin1String(" rungameid/") % id_str);
+        }
 
         find_banner_for(game, slug, base_path_banners);
         find_coverart_for(game, slug, base_path_coverart);
