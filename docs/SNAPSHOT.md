@@ -52,9 +52,11 @@ providers.gog.directories: /path/to/extra/gog/root
 providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 ```
 
-### Installing themes
+### Themes
 
-Chiron comes with a clean grid theme, and you can add more:
+Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes in the AppImage (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 poly). Pick them under **Settings → Theme**.
+
+You can still add more:
 
 1. Download a theme from [pegasus-frontend.org/themes](https://pegasus-frontend.org/themes/)
 2. Extract it so `theme.qml` sits directly inside its own folder
@@ -319,4 +321,3 @@ Linux GOG import / launch (bug hunt):
 ### Added
 
 - Initial Chiron fork: rebrand (app id `chiron`, desktop id `org.dark1ltg.Chiron`), Linux AppImage focus, and first-pass Heroic/Dark1HGL GOG import
-

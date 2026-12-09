@@ -136,6 +136,23 @@ const QStringList& configDirs()
         if (QFileInfo::exists(local_config_dir))
             paths << local_config_dir;
 
+        // Packaged data next to the binary (normal /usr install and AppImage
+        // squashfs). AppImage sets APPIMAGE for portable config beside the
+        // .AppImage file, but the real binary still lives under APPDIR/usr/bin,
+        // so applicationDirPath() reaches usr/share/chiron/themes.
+        const QString share_chiron = QFileInfo(
+            QCoreApplication::applicationDirPath()
+            + QStringLiteral("/../share/chiron")).absoluteFilePath();
+        if (QFileInfo::exists(share_chiron))
+            paths << share_chiron;
+
+        const QString appdir = qEnvironmentVariable("APPDIR");
+        if (!appdir.isEmpty()) {
+            const QString appdir_share = appdir + QStringLiteral("/usr/share/chiron");
+            if (QFileInfo::exists(appdir_share))
+                paths << appdir_share;
+        }
+
         if (!AppSettings::general.portable) {
             paths << writableConfigDir();
             paths << QSP::standardLocations(QSP::AppConfigLocation);

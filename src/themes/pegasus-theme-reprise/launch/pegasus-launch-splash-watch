@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -u
+
+media="$1"
+title="$2"
+qmlfile="$3"
+frontend=${4:-}
+
+runtime="${XDG_RUNTIME_DIR:-/tmp}"
+flag="$runtime/pegasus-launch-splash.end"
+
+command -v qml >/dev/null 2>&1 || {
+  echo "pegasus-launch-splash-watch: no 'qml' on PATH (Qt 5 qtdeclarative)" >&2
+  exit 1
+}
+
+pick() {
+  for ext in png jpg jpeg webp; do
+    if [ -f "$media/$1.$ext" ]; then
+      echo "$media/$1.$ext"
+      return
+    fi
+  done
+}
+
+log="${XDG_STATE_HOME:-$HOME/.local/state}/pegasus-splash.log"
+mkdir -p "$(dirname "$log")"
+say() { echo "$(date +%FT%T) $*" >>"$log"; }
+
+focused_id() {
+  id=$(xprop -root GAMESCOPE_FOCUSED_WINDOW 2>/dev/null | sed -n 's/.*= *//p')
+  [ -n "$id" ] || id=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | sed -n 's/.*# *//p' | cut -d, -f1)
+  case "$id" in
+    0x*) printf '%d' "$id" ;;
+    *) echo "$id" ;;
+  esac
+}
+
+if [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] \
+   && command -v xprop >/dev/null 2>&1 \
+   && command -v xdotool >/dev/null 2>&1; then
+  host=gamescope
+  outgoing=$(focused_id)
+else
+  host=blind
+  outgoing=""
+fi
+say "start $media (host=$host outgoing=$outgoing)"
+
+out="$runtime/pegasus-launch-splash.out"
+: >"$out"
+qml "$qmlfile" -- \
+  "$(pick boxFront)" "$(pick tile)" "$(pick logo)" "$title" >"$out" 2>&1 &
+qmlpid=$!
+
+trap 'kill "$qmlpid" 2>/dev/null; exit 0' TERM INT
+
+# SPLASH-READY is printed by Splash.qml; renaming it there breaks this.
+for _ in $(seq 100); do
+  grep -q SPLASH-READY "$out" 2>/dev/null && break
+  kill -0 "$qmlpid" 2>/dev/null || break
+  sleep 0.05
+done
+touch "$runtime/pegasus-launch-splash.up"
+splash=""
+[ "$host" = gamescope ] && splash=$(xdotool search --name '^pegasus-launch-splash$' 2>/dev/null | head -1)
+say "painted splash=${splash:-n/a}"
+
+reason="qml-exited"
+if [ "$host" = gamescope ]; then
+  # The outgoing frontend stays focusable after the splash maps; only a torn one means the rebuilt Pegasus.
+  seen=0
+  torn=0
+  held=0
+  waited=0
+  deadline=""
+  while kill -0 "$qmlpid" 2>/dev/null; do
+    fid=$(focused_id)
+    if [ -n "$splash" ] && [ "$fid" = "$splash" ]; then
+      seen=1
+      held=$((held + 1))
+    else
+      held=0
+      if [ "$torn" -eq 1 ] && [ -n "$fid" ]; then
+        case "$(xprop -id "$fid" WM_CLASS 2>/dev/null)" in
+          *egasus*) reason="frontend-back"; break ;;
+        esac
+      fi
+    fi
+
+    if [ "$torn" -eq 0 ] && ! xdotool getwindowname "$outgoing" >/dev/null 2>&1; then
+      torn=1
+      say "frontend torn down"
+    fi
+
+    [ "$held" -gt 180 ] && { reason="held-too-long"; break; }
+    if [ "$seen" -eq 0 ]; then
+      waited=$((waited + 1))
+      [ "$waited" -gt 40 ] && { reason="never-focused"; break; }
+    fi
+
+    if [ -f "$flag" ]; then
+      [ -z "$deadline" ] && deadline=$(($(date +%s) + 8))
+      [ "$(date +%s)" -ge "$deadline" ] && { reason="game-end-deadline"; break; }
+    fi
+
+    sleep 0.5
+  done
+else
+  # The rebuilt frontend maps on top of the splash, so sleeping long is free.
+  ticks=0
+  while kill -0 "$qmlpid" 2>/dev/null; do
+    if [ -f "$flag" ]; then
+      reason="game-end"
+      sleep 3
+      break
+    fi
+    ticks=$((ticks + 1))
+    # Started by hand: nothing will ever signal the end.
+    if [ -z "$frontend" ] && [ "$ticks" -gt 120 ]; then
+      reason="standalone-timeout"
+      break
+    fi
+    if [ -n "$frontend" ] && ! kill -0 "$frontend" 2>/dev/null; then
+      reason="frontend-gone"
+      break
+    fi
+    sleep 0.25
+  done
+fi
+
+say "exit $reason (focused=${fid:-})"
+kill "$qmlpid" 2>/dev/null
+rm -f "$flag" "$runtime/pegasus-launch-splash.up" "$out"

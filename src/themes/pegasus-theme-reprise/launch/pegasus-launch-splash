@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -u
+
+game="${1:-}"
+if [ -z "$game" ]; then
+  echo "usage: pegasus-launch-splash <game file>" >&2
+  exit 2
+fi
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+
+dir=$(dirname "$game")
+file=$(basename "$game")
+base="${file%.*}"
+
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/pegasus-frontend"
+theme=$(sed -n 's/^general\.theme: *//p' "$cfg/settings.txt" 2>/dev/null | tail -1)
+theme="${theme%/}"
+case "$theme" in
+  "") exit 0 ;;
+  /*) themedir="$theme" ;;
+  *) themedir="$cfg/$theme" ;;
+esac
+
+qmlfile="$themedir/launch/Splash.qml"
+if [ ! -f "$qmlfile" ]; then
+  echo "pegasus-launch-splash: no launch/Splash.qml under $themedir" >&2
+  exit 1
+fi
+
+title=$(awk -v want="$file" '
+  /^game:/ { t = $0; sub(/^game: */, "", t) }
+  /^file:/ { f = $0; sub(/^file: */, "", f); if (f == want) { print t; exit } }
+' "$dir/metadata.pegasus.txt" 2>/dev/null)
+
+frontend=""
+ancestor=$PPID
+for _ in 1 2 3 4; do
+  [ -z "$ancestor" ] && break
+  [ "$ancestor" = 1 ] && break
+  case "$(ps -o comm= -p "$ancestor" 2>/dev/null)" in
+    *pegasus*) frontend=$ancestor; break ;;
+  esac
+  ancestor=$(ps -o ppid= -p "$ancestor" 2>/dev/null | tr -d ' ')
+done
+
+runtime="${XDG_RUNTIME_DIR:-/tmp}"
+rm -f "$runtime/pegasus-launch-splash.end" "$runtime/pegasus-launch-splash.up"
+pkill -f pegasus-launch-splash-watch 2>/dev/null
+
+setsid -f "$here/pegasus-launch-splash-watch" "$dir/media/$base" "$title" "$qmlfile" "$frontend" \
+  </dev/null >/dev/null 2>&1
+
+# Pegasus starts the game the moment this returns.
+for _ in $(seq 40); do
+  [ -f "$runtime/pegasus-launch-splash.up" ] && break
+  sleep 0.05
+done

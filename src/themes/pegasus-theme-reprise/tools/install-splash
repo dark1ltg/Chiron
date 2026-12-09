@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: tools/install-splash [install|remove|print]
+
+  install   (default) write the game-start and game-end hooks into Pegasus's
+            config, pointing at this checkout; safe to rerun
+  remove    delete both hooks again
+  print     write nothing, just show the two hooks so they can be installed
+            by hand
+
+Needs `qml` from Qt 5 (qtdeclarative) on PATH, plus qtgraphicaleffects.
+USAGE
+}
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/pegasus-frontend"
+start="$cfg/scripts/game-start/10-splash"
+end="$cfg/scripts/game-end/10-splash"
+
+start_body() {
+    cat <<HOOK
+#!/bin/sh
+# Pegasus runs this synchronously before the game process starts, and destroys
+# its own window right after: the splash takes the screen over from here.
+exec "$repo/launch/pegasus-launch-splash" "\$1"
+HOOK
+}
+
+end_body() {
+    cat <<'HOOK'
+#!/bin/sh
+# Only arms the splash's failure deadline. It must not kill the splash: the
+# frontend is rebuilt after this, and the splash covers that gap too.
+touch "${XDG_RUNTIME_DIR:-/tmp}/pegasus-launch-splash.end"
+HOOK
+}
+
+check() {
+    command -v qml >/dev/null 2>&1 || { echo "missing: qml (Qt 5 qtdeclarative)" >&2; return 1; }
+    if [[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]]; then
+        for t in xdotool xprop; do
+            command -v "$t" >/dev/null 2>&1 || echo "note: no $t — under gamescope the splash will hold blind" >&2
+        done
+    fi
+}
+
+install() {
+    check
+    mkdir -p "$(dirname "$start")" "$(dirname "$end")"
+    start_body > "$start"
+    end_body > "$end"
+    chmod +x "$start" "$end"
+    echo "installed $start"
+    echo "installed $end"
+    echo "theme must be the active one in $cfg/settings.txt for the splash to find Splash.qml"
+}
+
+remove() {
+    local gone=0
+    for f in "$start" "$end"; do
+        if [[ -e "$f" ]]; then
+            rm "$f"
+            echo "removed $f"
+            gone=1
+        fi
+    done
+    [[ $gone -eq 1 ]] || echo "nothing to remove"
+}
+
+case "${1:-install}" in
+    install) install ;;
+    remove) remove ;;
+    print)
+        echo "# $start"
+        start_body
+        echo
+        echo "# $end"
+        end_body
+        ;;
+    -h|--help) usage ;;
+    *) echo "unknown command: $1" >&2; usage >&2; exit 2 ;;
+esac

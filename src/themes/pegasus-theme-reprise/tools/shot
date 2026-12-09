@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Renders the theme offscreen against the real library and saves a PNG.
+# Never touches the working tree: the theme is copied to a scratch dir and the
+# probe is injected into the copy.
+
+usage() {
+    cat <<'USAGE'
+usage: tools/shot [options]
+
+  -o, --out PATH      output PNG (default: shot.png in the scratch dir)
+  -t, --tab N         tab index to open before grabbing (0..2)
+  -s, --setup JS      QML run against `root` before grabbing
+  -k, --keys LIST     key presses to inject after setup, --key-gap apart, e.g.
+                      "Right Right Up E"; every sound that fires is logged.
+                      Names: Left Right Up Down Return Esc I F Q E PgUp PgDown
+                      Hold presses A without releasing, Wait idles one beat and
+                      Release lets go (only once the menu is open, else it
+                      would launch): "Hold Wait Wait Wait Wait Wait Wait Wait Release"
+  -g, --key-gap MS    time between injected presses (default 70; a recording
+                      wants a few hundred, so a viewer can follow)
+  -d, --delay MS      wait before running setup (default 2500)
+  -w, --settle MS     wait between setup and the grab (default 900)
+      --size WxH      window size (default 1920x1080)
+      --gif PATH      record the run instead of grabbing a frame; needs ffmpeg.
+                      A .mp4 or .webm name encodes video instead of a GIF.
+                      Recording defaults --size to 960x540 and --delay to 30000.
+      --fps N         frames to aim for per second while recording (default 20)
+      --warmup MS     wait between setup and the first recorded frame (default 12000)
+      --keep          keep the scratch tree and print its path
+USAGE
+}
+
+scratch="${TMPDIR:-/tmp}/reprise-shot.$$"
+out=""
+setup=""
+keys=""
+keygap=70
+delay=""
+settle=900
+size=""
+keep=0
+gif=""
+frames=""
+fps=20
+warmup=12000
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o|--out)    out="$2"; shift 2;;
+        -t|--tab)    setup="${setup}root.goToTab($2);"; shift 2;;
+        -s|--setup)  setup="${setup}$2"; shift 2;;
+        -k|--keys)   keys="$2"; shift 2;;
+        -g|--key-gap) keygap="$2"; shift 2;;
+        -d|--delay)  delay="$2"; shift 2;;
+        -w|--settle) settle="$2"; shift 2;;
+        --size)      size="$2"; shift 2;;
+        --gif)       gif="$2"; shift 2;;
+        --fps)       fps="$2"; shift 2;;
+        --warmup)    warmup="$2"; shift 2;;
+        --keep)      keep=1; shift;;
+        -h|--help)   usage; exit 0;;
+        *) echo "unknown option: $1" >&2; usage >&2; exit 2;;
+    esac
+done
+
+if [[ -n "$gif" ]]; then
+    # A 1080p grabToImage costs ~0.5s, capping capture near 2 fps.
+    [[ -n "$size" ]] || size=960x540
+    # Art decodes on wall time while the offscreen QML clock runs ~3x faster.
+    [[ -n "$delay" ]] || delay=30000
+    command -v ffmpeg >/dev/null || { echo "--gif needs ffmpeg on PATH" >&2; exit 1; }
+    mkdir -p "$(dirname "$gif")"
+    frames="$scratch/frames"
+    mkdir -p "$frames"
+fi
+size="${size:-1920x1080}"
+delay="${delay:-2500}"
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -n "$out" ]] || out="$scratch/shot.png"
+mkdir -p "$(dirname "$out")"
+out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
+
+theme="$scratch/config/pegasus-frontend/themes/reprise"
+mkdir -p "$theme" "$scratch/config/pegasus-frontend"
+tar -C "$repo" --exclude=.git --exclude=tools --exclude=docs -cf - . | tar -C "$theme" -xf -
+
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/pegasus-frontend"
+[[ -d "$cfg" ]] || { echo "no Pegasus config at $cfg" >&2; exit 1; }
+
+# Copies, never links: Pegasus must not write to the real stats database.
+for f in game_dirs.txt favorites.txt stats.db stats.db-shm stats.db-wal metafiles; do
+    [[ -e "$cfg/$f" ]] || continue
+    cp -r "$cfg/$f" "$scratch/config/pegasus-frontend/"
+done
+
+sed -e 's#^general.fullscreen:.*#general.fullscreen: false#' \
+    -e '/^general.theme:/d' \
+    "$cfg/settings.txt" 2>/dev/null \
+    > "$scratch/config/pegasus-frontend/settings.txt"
+echo "general.theme: themes/reprise/" >> "$scratch/config/pegasus-frontend/settings.txt"
+
+python3 - "$theme/theme.qml" "$delay" "$settle" "$out" "$setup" "${size%x*}" "${size#*x}" "$keys" "$frames" "$fps" "$warmup" "$keygap" <<'PY'
+import sys
+path, delay, settle, out, setup, w, h, keys, frames, fps, warmup, keygap = sys.argv[1:13]
+src = open(path).read()
+# Return is only injected where a page consumes it; anywhere else it launches a game.
+if keys:
+    setup += """
+            Sound.trace = function(n) { console.log("snd " + n); };
+            var probeEv = Qt.createQmlObject('import QtTest 1.15; TestEvent {}', root, 'probeEv');
+            var probeKeys = { Left: Qt.Key_Left, Right: Qt.Key_Right, Up: Qt.Key_Up, Down: Qt.Key_Down,
+                              Return: Qt.Key_Return, Esc: Qt.Key_Escape, I: Qt.Key_I, F: Qt.Key_F,
+                              Q: Qt.Key_Q, E: Qt.Key_E, PgUp: Qt.Key_PageUp, PgDown: Qt.Key_PageDown };
+            var probeQueue = "%s".split(" ").filter(function(k) { return k !== ""; });
+            var probeTimer = Qt.createQmlObject('import QtQuick 2.15; Timer { interval: %s; repeat: true }', root, 'probeTimer');
+            probeTimer.triggered.connect(function() {
+                if (probeQueue.length === 0) { probeTimer.stop(); probeSettle.restart(); return; }
+                var k = probeQueue.shift();
+                var p = root.focusTarget;
+                var safe = (root.menuOpen && contextMenu.index > 0)
+                           || root.focusOwner === "chrome"
+                           || (!root.detailOpen && p && p.ownsAccept === true);
+                if (k === "Return" && !safe) { console.log("probe: skipped Return, it would launch"); return; }
+                if (k === "Wait") return;
+                if (k.indexOf("Hold:") === 0 || k.indexOf("Release:") === 0) {
+                    var part = k.split(":");
+                    if (part[1] === "Return") { console.log("probe: skipped " + k + ", use bare Hold/Release"); return; }
+                    if (probeKeys[part[1]] === undefined) { console.log("probe: unknown key " + k); return; }
+                    console.log("key " + k);
+                    if (part[0] === "Hold") probeEv.keyPress(probeKeys[part[1]], 0, -1);
+                    else probeEv.keyRelease(probeKeys[part[1]], 0, -1);
+                    return;
+                }
+                if (k === "Hold") { console.log("key Hold"); probeEv.keyPress(Qt.Key_Return, 0, -1); return; }
+                if (k === "Release") {
+                    if (!root.menuOpen) { console.log("probe: skipped Release, it would launch"); return; }
+                    console.log("key Release");
+                    probeEv.keyRelease(Qt.Key_Return, 0, -1);
+                    return;
+                }
+                if (probeKeys[k] === undefined) { console.log("probe: unknown key " + k); return; }
+                console.log("key " + k);
+                probeEv.keyClick(probeKeys[k], 0, -1);
+            });
+""" % (keys, keygap)
+tail = ("probeRec.start(); " if frames else "") + ("probeTimer.start();" if keys else "probeSettle.restart();")
+if frames:
+    setup += """
+            var probeWarm = Qt.createQmlObject('import QtQuick 2.15; Timer { interval: %s }', root, 'probeWarm');
+            probeWarm.triggered.connect(function() { %s });
+            probeWarm.start();
+""" % (warmup, tail)
+else:
+    setup += "\n            " + tail
+probe = """
+    Timer {
+        running: true
+        interval: 0
+        onTriggered: {
+            var win = root.Window.window;
+            if (win) {
+                win.visibility = Window.Windowed;
+                win.width = %s;
+                win.height = %s;
+            }
+        }
+    }
+    Timer {
+        running: true
+        interval: %s
+        onTriggered: {
+            %s
+        }
+    }
+    Timer {
+        id: probeSettle
+        interval: %s
+        onTriggered: {
+            probeRec.stop();
+            root.grabToImage(function(res) {
+                console.log("probe: " + (res.saveToFile("%s") ? "saved" : "FAILED") + " " + root.width + "x" + root.height);
+                Qt.quit();
+            });
+        }
+    }
+    Timer {
+        id: probeRec
+        interval: %s
+        repeat: true
+        property int n: 0
+        property int clock: 0
+        property bool busy: false
+        onTriggered: {
+            clock += interval;
+            if (busy) return;
+            busy = true;
+            var i = n++;
+            var ts = clock;
+            root.grabToImage(function(res) {
+                res.saveToFile("%s/f" + ("0000" + i).slice(-5) + ".bmp");
+                console.log("frame " + i + " " + ts);
+                probeRec.busy = false;
+            });
+        }
+    }
+""" % (w, h, delay, setup, settle, out,
+       max(1, round(1000.0 / float(fps))), frames)
+src = src.replace('import QtQuick 2.15', 'import QtQuick 2.15\nimport QtQuick.Window 2.15', 1)
+cut = src.rstrip().rfind('}')
+open(path, 'w').write(src[:cut] + probe + src[cut:])
+PY
+
+log="$scratch/run.log"
+# Pegasus segfaults in teardown after Qt.quit(); the PNG is already written.
+(
+XDG_CONFIG_HOME="$scratch/config" \
+QT_QPA_PLATFORM="offscreen" \
+    timeout -s KILL 90 pegasus-fe >"$log" 2>&1 || true
+) 2>/dev/null
+
+grep -E '^(probe:|\[e\]|.*\.qml:[0-9]+)' "$log" || true
+
+if [[ -n "$gif" ]]; then
+    python3 - "$log" "$frames" "$frames/concat.txt" "$fps" <<'PY'
+import re, sys, os
+log, frames, out, fps = sys.argv[1:5]
+stamps = {}
+for line in open(log, errors="replace"):
+    m = re.search(r"\bframe (\d+) (\d+)\b", line)
+    if m:
+        stamps[int(m.group(1))] = int(m.group(2))
+keys = sorted(k for k in stamps if os.path.exists(f"{frames}/f{k:05d}.bmp"))
+if not keys:
+    sys.exit("no frames were captured")
+lines = []
+for i, k in enumerate(keys):
+    d = (stamps[keys[i + 1]] - stamps[k]) / 1000.0 if i + 1 < len(keys) else 1.0 / float(fps)
+    lines.append(f"file 'f{k:05d}.bmp'\nduration {max(d, 0.001):.3f}")
+# ffmpeg's concat demuxer drops the last entry's duration unless it is repeated.
+lines.append(f"file 'f{keys[-1]:05d}.bmp'")
+open(out, "w").write("\n".join(lines) + "\n")
+print(f"{len(keys)} frames over {(stamps[keys[-1]] - stamps[keys[0]]) / 1000.0:.1f}s")
+PY
+    scale="scale=${size%x*}:-2:flags=lanczos"
+    case "$gif" in
+        *.mp4|*.webm)
+            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i "$frames/concat.txt" \
+                -vf "fps=$fps,$scale,format=yuv420p" -movflags +faststart "$gif" ;;
+        *)
+            # Bayer is the only dither stable enough between frames for GIF to
+            # diff them; error diffusion renoises every pixel and quadruples it.
+            ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i "$frames/concat.txt" \
+                -vf "fps=$fps,$scale,split[a][b];[a]palettegen=stats_mode=full[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
+                -loop 0 "$gif" ;;
+    esac
+    echo "wrote $gif"
+fi
+
+if [[ -f "$out" ]]; then
+    echo "wrote $out"
+else
+    echo "NO IMAGE — tail of $log:" >&2
+    tail -30 "$log" >&2
+    keep=1
+fi
+
+if [[ $keep -eq 1 ]]; then
+    echo "scratch kept: $scratch"
+else
+    rm -rf "$scratch"
+fi

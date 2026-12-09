@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+# 48 kHz mono 16-bit PCM: Qt 5's SoundEffect decodes fmt-tag-1 WAV and nothing else.
+
+import argparse
+import json
+import math
+import os
+import random
+import shutil
+import struct
+import sys
+import wave
+
+SR = 48000
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FINAL_DIR = os.path.join(REPO, "assets", "sounds")
+
+# A-flat major, the set the PS5 palette sits on; nothing clashes when tails overlap.
+N = {
+    "Ab2": 103.83, "Db3": 138.59, "F3": 174.61, "Ab3": 207.65, "Bb3": 233.08,
+    "C4": 261.63, "Db4": 277.18, "Eb4": 311.13, "F4": 349.23, "G4": 392.00,
+    "Ab4": 415.30, "Bb4": 466.16, "C5": 523.25, "Db5": 554.37, "Eb5": 622.25,
+    "E5": 659.26, "F5": 698.46, "G5": 783.99, "Ab5": 830.61, "Bb5": 932.33,
+    "C6": 1046.50, "Eb6": 1244.51, "Ab6": 1661.22,
+}
+
+
+def voice(partials, attack, decay, tail, start=0.0, noise=0.0, lp=5000, lp_to=None,
+          hp=0.0, noise_lp=None):
+    return dict(partials=partials, attack=attack, decay=decay, tail=tail, start=start,
+                noise=noise, lp=lp, lp_to=lp_to, hp=hp, noise_lp=noise_lp)
+
+
+def P(note, gain=1.0, to=None, glide=0.0):
+    f = N[note] if isinstance(note, str) else note
+    t = (N[to] if isinstance(to, str) else to) if to else None
+    return (f, gain, t, glide)
+
+
+def render(spec):
+    voices = spec["voices"]
+    length = max(v["start"] + v["attack"] + v["tail"] for v in voices)
+    delay = spec.get("delay")
+    if delay:
+        length += delay[0] * 6
+    n = int(length * SR) + 1
+    out = [0.0] * n
+    rng = random.Random(spec.get("seed", 7))
+
+    for v in voices:
+        s0 = int(v["start"] * SR)
+        vn = int((v["attack"] + v["tail"]) * SR)
+        tau = v["decay"] / math.log(10)
+        phases = [0.0] * len(v["partials"])
+        lp_y = 0.0
+        hp_lp = 0.0
+        nz_y = 0.0
+        for i in range(vn):
+            t = i / SR
+            if t < v["attack"]:
+                env = t / v["attack"] if v["attack"] > 0 else 1.0
+            else:
+                env = math.exp(-(t - v["attack"]) / tau)
+            x = 0.0
+            for k, (f, g, to, glide) in enumerate(v["partials"]):
+                if to and glide > 0:
+                    fr = f * (to / f) ** min(1.0, t / glide)
+                else:
+                    fr = f
+                phases[k] += 2 * math.pi * fr / SR
+                x += g * math.sin(phases[k])
+            if v["noise"]:
+                nz = rng.uniform(-1.0, 1.0)
+                if v["noise_lp"]:
+                    a = 1 - math.exp(-2 * math.pi * v["noise_lp"] / SR)
+                    nz_y += a * (nz - nz_y)
+                    nz = nz_y
+                x += v["noise"] * nz
+            x *= env
+            fc = v["lp"]
+            if v["lp_to"]:
+                fc = v["lp"] * (v["lp_to"] / v["lp"]) ** min(1.0, t / (v["attack"] + v["decay"]))
+            a = 1 - math.exp(-2 * math.pi * fc / SR)
+            lp_y += a * (x - lp_y)
+            x = lp_y
+            if v["hp"]:
+                a = 1 - math.exp(-2 * math.pi * v["hp"] / SR)
+                hp_lp += a * (x - hp_lp)
+                x = x - hp_lp
+            j = s0 + i
+            if j < n:
+                out[j] += x
+
+    if delay:
+        dt, fb, mix = delay
+        d = int(dt * SR)
+        buf = [0.0] * n
+        for i in range(n):
+            wet = buf[i - d] if i >= d else 0.0
+            buf[i] = out[i] + fb * wet
+            out[i] += mix * wet
+
+    peak = max(abs(x) for x in out) or 1.0
+    gain = 10 ** ((spec["level"] - 6) / 20) / peak
+    return [x * gain for x in out]
+
+
+def write_wav(path, samples):
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(b"".join(
+            struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767)) for s in samples))
+
+
+# ---------------------------------------------------------------------------
+# Levels are relative: 0 dB is the loudest class and lands at -6 dBFS peak.
+# Offsets follow the PS5 rip (ticks ~12 dB under Enter, panel/tab ~13 under).
+
+def cand(name, note, level, **parts):
+    if "voices" in parts:
+        parts = {"": parts}
+    return dict(name=name, note=note, level=level, parts=parts)
+
+
+EVENTS = [
+    dict(id="tick", role="focus move", level=-12,
+         when="Every step within a rail, grid, keyboard or button group. Fires on the key press.",
+         candidates=[
+             cand("Reference", "F4 + octave, 24 ms in, 85 ms down. The PS5 shape.", -12,
+                  voices=[voice([P("F4"), P("F5", 0.35)], 0.024, 0.085, 0.40, lp=4200)]),
+             cand("Crisp", "Shorter, brighter octave and a hint of the twelfth.", -12,
+                  voices=[voice([P("F4"), P("F5", 0.5), P("C6", 0.12)], 0.012, 0.060, 0.30, lp=5200)]),
+             cand("Round", "A-flat with a sub-octave and a 3 % downward bend. Softest.", -12,
+                  voices=[voice([P("Ab4", 1, N["Ab4"] * 0.97, 0.08), P("Ab3", 0.3)], 0.020, 0.075, 0.38, lp=3400)]),
+             cand("Room", "The reference with a short tail, as if the tile had a room.", -12,
+                  voices=[voice([P("F4"), P("F5", 0.35)], 0.024, 0.085, 0.40, lp=4200)],
+                  delay=(0.055, 0.35, 0.22)),
+         ]),
+    dict(id="panel", role="group change", level=-13,
+         when="Rail to hero buttons, grid to chips, grid to spine, keyboard to results.",
+         candidates=[
+             cand("Reference", "A-flat 5 pluck, 4 ms in, 28 ms down.", -13,
+                  voices=[voice([P("Ab5"), P("Ab6", 0.18)], 0.004, 0.028, 0.22, lp=6000)]),
+             cand("Falling", "F5 with a 5 % drop, a touch longer.", -13,
+                  voices=[voice([P("F5", 1, N["F5"] * 0.95, 0.05), P(N["F5"] * 2, 0.2)], 0.006, 0.040, 0.24, lp=5500)]),
+             cand("Step up", "E-flat 5 rising into A-flat 5 inside 20 ms.", -13,
+                  voices=[voice([P("Eb5", 1, "Ab5", 0.02), P("Eb6", 0.15, "Ab6", 0.02)], 0.008, 0.035, 0.24, lp=6000)]),
+             cand("Tactile", "The reference with a tiny click on the front.", -13,
+                  voices=[voice([P("Ab5"), P("Ab6", 0.15)], 0.004, 0.025, 0.22, noise=0.5, noise_lp=5000, lp=7000)]),
+         ]),
+    dict(id="space", role="tab change", level=-13,
+         when="LB and RB between Home, Library, Collections, Favourites and Search.",
+         candidates=[
+             cand("Reference", "A-flat 4 over its sub-octave, 43 ms in, 51 ms down.", -13,
+                  voices=[voice([P("Ab4"), P("Ab3", 0.45), P("Ab5", 0.12)], 0.043, 0.051, 0.45, lp=3600)]),
+             cand("Lift", "Same voicing, sliding up a tone as the page moves.", -13,
+                  voices=[voice([P("Ab4", 1, "Bb4", 0.06), P("Ab3", 0.4, "Bb3", 0.06)], 0.040, 0.060, 0.45, lp=3600)]),
+             cand("Warm", "D-flat 4, lower and longer, with a soft tail.", -13,
+                  voices=[voice([P("Db4"), P(N["Db4"] * 2, 0.35)], 0.050, 0.070, 0.55, lp=3000)],
+                  delay=(0.07, 0.3, 0.2)),
+             cand("Air", "The reference under a breath of filtered noise.", -13,
+                  voices=[voice([P("Ab4"), P("Ab3", 0.4)], 0.043, 0.055, 0.45, lp=3600),
+                          voice([], 0.060, 0.080, 0.30, noise=0.9, noise_lp=1800, lp=2500, hp=300)]),
+         ]),
+    dict(id="enter", role="confirm", level=0,
+         when="A to launch, X to open details.",
+         candidates=[
+             cand("Reference", "C4 rising to E5 over 100 ms, 147 ms down. The PS5 gesture.", 0,
+                  voices=[voice([P("C4", 1, "E5", 0.10), P("C5", 0.3, N["E5"] * 2, 0.10)], 0.104, 0.147, 0.9, lp=5000)]),
+             cand("In key", "Same rise, landing on E-flat 5 so it stays on the scale.", 0,
+                  voices=[voice([P("C4", 1, "Eb5", 0.10), P("C5", 0.3, "Eb6", 0.10)], 0.100, 0.150, 0.9, lp=5000)]),
+             cand("Fifth", "F4 up to C5, shorter and more decisive.", 0,
+                  voices=[voice([P("F4", 1, "C5", 0.08), P("F5", 0.4, "C6", 0.08)], 0.080, 0.120, 0.8, lp=5500)]),
+             cand("Octave", "A-flat 4 up an octave, warmer, with a tail.", 0,
+                  voices=[voice([P("Ab4", 1, "Ab5", 0.09), P("Ab3", 0.25)], 0.090, 0.160, 1.0, lp=4200)],
+                  delay=(0.09, 0.3, 0.18)),
+         ]),
+    dict(id="cancel", role="back", level=-3,
+         when="B to close details, leave a chip bar or the keyboard.",
+         candidates=[
+             cand("Reference", "D-flat 5 held steady, 111 ms in, 174 ms down.", -3,
+                  voices=[voice([P("Db5"), P(N["Db5"] * 2, 0.08)], 0.111, 0.174, 1.0, lp=3000)]),
+             cand("Fourth down", "D-flat 5 settling to A-flat 4.", -3,
+                  voices=[voice([P("Db5", 1, "Ab4", 0.12), P(N["Db5"] * 2, 0.1, "Ab5", 0.12)], 0.090, 0.160, 0.9, lp=3200)]),
+             cand("Low", "B-flat 4 over a sub-octave, softer.", -3,
+                  voices=[voice([P("Bb4"), P("Bb3", 0.3)], 0.100, 0.150, 0.9, lp=2800)]),
+             cand("Slide", "E-flat 5 falling to B-flat 4 with a short tail.", -3,
+                  voices=[voice([P("Eb5", 1, "Bb4", 0.10), P("Eb6", 0.08, "Bb5", 0.10)], 0.080, 0.150, 0.9, lp=3200)],
+                  delay=(0.08, 0.25, 0.15)),
+         ]),
+    dict(id="edge", role="no move", level=-16,
+         when="Pressing past the end of a rail or grid. PS5 is silent here; this is the Switch-style bump.",
+         candidates=[
+             cand("Thud", "D-flat 3, 6 ms in, 45 ms down.", -16,
+                  voices=[voice([P("Db3"), P(N["Db3"] * 2, 0.3)], 0.006, 0.045, 0.20, lp=900)]),
+             cand("Knock", "A-flat 2 with a dull knock on the front.", -16,
+                  voices=[voice([P("Ab2"), P("Ab3", 0.25)], 0.004, 0.040, 0.18, noise=0.6, noise_lp=600, lp=800)]),
+             cand("Damped", "F3 bending down 10 %, a little longer.", -16,
+                  voices=[voice([P("F3", 1, N["F3"] * 0.9, 0.06), P(N["F3"] * 2, 0.2)], 0.008, 0.060, 0.22, lp=1000)]),
+         ]),
+    dict(id="collection", role="collection switch", level=-10,
+         when="LT and RT on Library, the spine on Collections, the collection chip.",
+         candidates=[
+             cand("Flip", "E-flat 5 flicking up to A-flat 5, 15 ms in, 60 ms down.", -10,
+                  voices=[voice([P("Eb5", 1, "Ab5", 0.03), P("Eb6", 0.2, "Ab6", 0.03)], 0.015, 0.060, 0.35, lp=5000)]),
+             cand("Dyad", "A-flat 4 and E-flat 5 together, a small open fifth.", -10,
+                  voices=[voice([P("Ab4"), P("Eb5", 0.7), P("Ab5", 0.2)], 0.020, 0.070, 0.40, lp=4500)]),
+             cand("Turn", "C5 up to E-flat 5 with a short tail behind it.", -10,
+                  voices=[voice([P("C5", 1, "Eb5", 0.05), P("C6", 0.2, "Eb6", 0.05)], 0.020, 0.080, 0.45, lp=4800)],
+                  delay=(0.06, 0.3, 0.2)),
+             cand("Paper", "B-flat 4 under a whisper of noise, like a page turning.", -10,
+                  voices=[voice([P("Bb4"), P("Bb5", 0.2)], 0.010, 0.050, 0.35, lp=4500),
+                          voice([], 0.008, 0.045, 0.20, noise=0.8, noise_lp=3500, lp=4000, hp=800)]),
+         ]),
+    dict(id="sort", role="sort cycle", level=-10,
+         when="Y on Library and Favourites.",
+         candidates=[
+             cand("Arpeggio", "A-flat 4, C5, E-flat 5 in quick succession.", -10,
+                  voices=[voice([P("Ab4"), P("Ab5", 0.3)], 0.008, 0.060, 0.30, start=0.00, lp=4800),
+                          voice([P("C5"), P("C6", 0.3)], 0.008, 0.060, 0.30, start=0.045, lp=4800),
+                          voice([P("Eb5"), P("Eb6", 0.3)], 0.008, 0.070, 0.35, start=0.090, lp=4800)]),
+             cand("Nudge", "G4 pushed up a semitone to A-flat 4.", -10,
+                  voices=[voice([P("G4", 1, "Ab4", 0.04), P("G5", 0.3, "Ab5", 0.04)], 0.015, 0.070, 0.35, lp=4500)]),
+             cand("Dial", "E-flat 5 and B-flat 4 with a click, like a detent.", -10,
+                  voices=[voice([P("Eb5"), P("Bb4", 0.6), P("Eb6", 0.15)], 0.006, 0.060, 0.35, noise=0.4, noise_lp=4000, lp=5000)],
+                  delay=(0.05, 0.25, 0.15)),
+         ]),
+    dict(id="favourite", role="favourite toggle", level=-6,
+         when="Y on the detail page. Rising means added, falling means removed.",
+         candidates=[
+             cand("Sparkle", "C5, E-flat 5, A-flat 5 up to add; back down to remove.", -6,
+                  on=dict(voices=[voice([P("C5"), P("C6", 0.3)], 0.010, 0.10, 0.45, start=0.00, lp=5500),
+                                  voice([P("Eb5"), P("Eb6", 0.3)], 0.010, 0.10, 0.45, start=0.05, lp=5500),
+                                  voice([P("Ab5"), P("Ab6", 0.3)], 0.010, 0.12, 0.55, start=0.10, lp=5500)]),
+                  off=dict(voices=[voice([P("Ab5"), P("Ab6", 0.3)], 0.010, 0.09, 0.40, start=0.00, lp=5000),
+                                   voice([P("Eb5"), P("Eb6", 0.3)], 0.010, 0.09, 0.40, start=0.05, lp=5000),
+                                   voice([P("C5"), P("C6", 0.3)], 0.010, 0.11, 0.50, start=0.10, lp=5000)])),
+             cand("Glide", "E-flat 5 sliding up to A-flat 5; the reverse to remove.", -6,
+                  on=dict(voices=[voice([P("Eb5", 1, "Ab5", 0.08), P("Eb6", 0.25, "Ab6", 0.08)], 0.030, 0.12, 0.6, lp=5000)]),
+                  off=dict(voices=[voice([P("Ab5", 1, "Eb5", 0.08), P("Ab6", 0.25, "Eb6", 0.08)], 0.030, 0.11, 0.55, lp=4500)])),
+             cand("Chime", "A soft two-note chime with a tail, up then down.", -6,
+                  on=dict(voices=[voice([P("Ab4"), P("Ab5", 0.4)], 0.015, 0.11, 0.6, start=0.00, lp=4800),
+                                  voice([P("Eb5"), P("Eb6", 0.4)], 0.015, 0.13, 0.7, start=0.07, lp=4800)],
+                          delay=(0.09, 0.3, 0.2)),
+                  off=dict(voices=[voice([P("Eb5"), P("Eb6", 0.4)], 0.015, 0.10, 0.55, start=0.00, lp=4500),
+                                   voice([P("Ab4"), P("Ab5", 0.4)], 0.015, 0.12, 0.65, start=0.07, lp=4500)],
+                           delay=(0.09, 0.3, 0.2))),
+         ]),
+    dict(id="launch", role="launch swell", level=-2,
+         when="Over the 600 ms launch overlay, after the enter sound.",
+         candidates=[
+             cand("Swell", "A-flat 3 rising an octave over 400 ms, then settling.", -2,
+                  voices=[voice([P("Ab3", 1, "Ab4", 0.40), P("Ab4", 0.5, "Ab5", 0.40), P("Eb4", 0.3, "Eb5", 0.40)],
+                                0.300, 0.250, 1.3, lp=2500, lp_to=4500)]),
+             cand("Bloom", "A-flat major blooming one note at a time.", -2,
+                  voices=[voice([P("Ab3"), P("Ab4", 0.3)], 0.200, 0.40, 1.4, start=0.00, lp=3000),
+                          voice([P("Eb4"), P("Eb5", 0.3)], 0.200, 0.40, 1.4, start=0.08, lp=3000),
+                          voice([P("Ab4"), P("Ab5", 0.3)], 0.200, 0.40, 1.4, start=0.16, lp=3500),
+                          voice([P("C5"), P("C6", 0.3)], 0.200, 0.40, 1.4, start=0.24, lp=4000)],
+                  delay=(0.11, 0.35, 0.2)),
+             cand("Rush", "A filtered rush opening up under an A-flat 4, like a curtain.", -2,
+                  voices=[voice([], 0.400, 0.300, 1.1, noise=1.0, noise_lp=6000, lp=300, lp_to=5000, hp=120),
+                          voice([P("Ab4"), P("Ab3", 0.4), P("Ab5", 0.2)], 0.350, 0.300, 1.2, start=0.05, lp=3500)]),
+         ]),
+    dict(id="type", role="keyboard key", level=-12,
+         when="A on a virtual keyboard key.",
+         candidates=[
+             cand("Click", "A noise click with an F5 partial, 30 ms.", -12,
+                  voices=[voice([P("F5", 0.3)], 0.002, 0.030, 0.12, noise=1.0, noise_lp=6000, lp=7000, hp=1500)]),
+             cand("Pip", "A pure A-flat 5 tick, 2 ms in, 25 ms down.", -12,
+                  voices=[voice([P("Ab5"), P("Ab6", 0.2)], 0.002, 0.025, 0.12, lp=7000)]),
+             cand("Wood", "A duller click with a D-flat 5 knock.", -12,
+                  voices=[voice([P("Db5", 0.5)], 0.002, 0.028, 0.12, noise=1.0, noise_lp=3000, lp=3500, hp=600)]),
+         ]),
+    dict(id="backspace", role="keyboard backspace", level=-12,
+         when="X on the search page, or the backspace key.",
+         candidates=[
+             cand("Click down", "The click with an A-flat 4 bending down.", -12,
+                  voices=[voice([P("Ab4", 0.5, N["Ab4"] * 0.85, 0.03)], 0.002, 0.035, 0.14, noise=0.8, noise_lp=5000, lp=6000, hp=1200)]),
+             cand("Two down", "D-flat 5 stepping down to A-flat 4.", -12,
+                  voices=[voice([P("Db5", 1, "Ab4", 0.015), P("Db5", 0.2)], 0.002, 0.030, 0.14, lp=6000)]),
+             cand("Thock", "A lower knock with an E-flat 4.", -12,
+                  voices=[voice([P("Eb4", 0.6)], 0.002, 0.040, 0.15, noise=1.0, noise_lp=1500, lp=2000, hp=300)]),
+         ]),
+    dict(id="kbtick", role="keyboard cursor", level=-14,
+         when="Moving between virtual keyboard keys, if it should differ from the plain tick. PS5 gives it its own.",
+         candidates=[
+             cand("Clicky", "A-flat 5 with a click transient, 3 ms in, 22 ms down.", -14,
+                  voices=[voice([P("Ab5"), P("Ab6", 0.15)], 0.003, 0.022, 0.12, noise=0.35, noise_lp=6000, lp=7000)]),
+             cand("Pure", "F5 sine, 5 ms in, 30 ms down.", -14,
+                  voices=[voice([P("F5"), P(N["F5"] * 2, 0.2)], 0.005, 0.030, 0.14, lp=6500)]),
+         ]),
+]
+
+
+# The chosen candidate per event; `final` renders exactly these into assets/sounds.
+PICKS = dict(tick=2, panel=3, space=2, enter=1, cancel=4, edge=1, collection=2, sort=1,
+             favourite=1, launch=1, type=2, backspace=2, kbtick=2)
+
+
+def candidate_files(event, i, c):
+    return {suffix: "%s-%d%s.wav" % (event["id"], i, "-" + suffix if suffix else "")
+            for suffix in c["parts"]}
+
+
+def cmd_candidates(out):
+    os.makedirs(out, exist_ok=True)
+    index = []
+    for event in EVENTS:
+        entry = dict(id=event["id"], role=event["role"], when=event["when"], level=event["level"], candidates=[])
+        for i, c in enumerate(event["candidates"], 1):
+            files = candidate_files(event, i, c)
+            for suffix, spec in c["parts"].items():
+                spec = dict(spec, level=c["level"])
+                write_wav(os.path.join(out, files[suffix]), render(spec))
+            entry["candidates"].append(dict(n=i, name=c["name"], note=c["note"], files=files))
+            sys.stderr.write("%s-%d %s\n" % (event["id"], i, c["name"]))
+        index.append(entry)
+    with open(os.path.join(out, "index.json"), "w") as f:
+        json.dump(index, f, indent=1)
+    print(out)
+
+
+def cmd_pick(src, picks, dest):
+    os.makedirs(dest, exist_ok=True)
+    by_id = {e["id"]: e for e in EVENTS}
+    for pick in picks:
+        eid, _, n = pick.partition("=")
+        event = by_id.get(eid)
+        if not event or not n.isdigit() or not 1 <= int(n) <= len(event["candidates"]):
+            sys.exit("bad pick: %s" % pick)
+        c = event["candidates"][int(n) - 1]
+        for suffix, name in candidate_files(event, int(n), c).items():
+            final = "%s%s.wav" % (eid, "-" + suffix if suffix else "")
+            shutil.copyfile(os.path.join(src, name), os.path.join(dest, final))
+            print(final, "<-", name)
+
+
+def cmd_final(dest):
+    os.makedirs(dest, exist_ok=True)
+    for event in EVENTS:
+        n = PICKS[event["id"]]
+        c = event["candidates"][n - 1]
+        for suffix, spec in c["parts"].items():
+            final = "%s%s.wav" % (event["id"], "-" + suffix if suffix else "")
+            write_wav(os.path.join(dest, final), render(dict(spec, level=c["level"])))
+            print(final, "<-", "%s-%d %s" % (event["id"], n, c["name"]))
+
+
+def cmd_list():
+    for event in EVENTS:
+        print("%-11s %4d dB  %s" % (event["id"], event["level"], event["role"]))
+        for i, c in enumerate(event["candidates"], 1):
+            print("    %d  %-10s %s" % (i, c["name"], c["note"]))
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="tools/sounds")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("candidates")
+    c.add_argument("out", nargs="?", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "focus-sounds"))
+    p = sub.add_parser("pick")
+    p.add_argument("src")
+    p.add_argument("picks", nargs="+")
+    p.add_argument("--dest", default=FINAL_DIR)
+    f = sub.add_parser("final")
+    f.add_argument("--dest", default=FINAL_DIR)
+    sub.add_parser("list")
+    args = ap.parse_args()
+    if args.cmd == "candidates":
+        cmd_candidates(args.out)
+    elif args.cmd == "pick":
+        cmd_pick(args.src, args.picks, args.dest)
+    elif args.cmd == "final":
+        cmd_final(args.dest)
+    else:
+        cmd_list()
+
+
+if __name__ == "__main__":
+    main()
