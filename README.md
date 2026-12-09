@@ -4,7 +4,7 @@
 
 Chiron brings your emulators, Steam games, Lutris games, and GOG collection together in a single couch-friendly launcher for Linux. Pick up a controller, scroll through your library, and play. No juggling launchers, no hunting for install folders.
 
-[Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
+**Current release: 0.2.12** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
 
 ## Screenshots
 
