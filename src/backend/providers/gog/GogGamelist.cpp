@@ -520,7 +520,7 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
             % QLatin1String("/config/heroic/");
         if (QFileInfo::exists(flatpak_cfg)
             && providers::is_flatpak_app_installed(HEROIC_FLATPAK_PKG)
-            && !QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty()) {
+            && providers::is_flatpak_cli_available()) {
             out.flatpak_prefix = QLatin1String("flatpak run ") % HEROIC_FLATPAK_PKG;
         }
     }
@@ -546,13 +546,15 @@ QString launch_prefix_for_root(
     if (is_flatpak_heroic_root(root))
         return launchers.flatpak_prefix;
 
-    // Dark1HGL roots must not be handed to stock Heroic, even when the user set
-    // providers.gog.launch_helper to a stock binary (that was causing "not installed").
+    // Dark1HGL roots must not be handed to stock Heroic. Prefer the user's
+    // providers.gog.launch_helper when set (they may pin a specific Dark1HGL
+    // AppImage); otherwise use auto-discovered Dark1HGL. Never fall through to
+    // stock Heroic for these roots (that was causing "not installed").
     if (is_dark1hgl_config_root(root)) {
-        if (!launchers.dark1hgl_prefix.isEmpty())
-            return launchers.dark1hgl_prefix;
         if (!launchers.explicit_prefix.isEmpty())
             return launchers.explicit_prefix;
+        if (!launchers.dark1hgl_prefix.isEmpty())
+            return launchers.dark1hgl_prefix;
         Log::warning(log_tag, LOGMSG(
             "Found Dark1HGL GOG installs under `%1` but no Dark1HGL binary/AppImage was detected; "
             "refusing to launch them with stock Heroic (which would report them as not installed). "

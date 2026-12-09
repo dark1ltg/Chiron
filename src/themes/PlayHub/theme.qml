@@ -4,7 +4,6 @@ import QtGraphicalEffects 1.12
 import SortFilterProxyModel 0.2
 import QtMultimedia 5.8
 import QtQuick.Window 2.15
-import QtQuick.Particles 2.15
 import "utils.js" as Utils
 
 FocusScope {

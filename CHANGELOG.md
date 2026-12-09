@@ -14,6 +14,12 @@ All notable changes to **Chiron** are documented here.
 - **Theme selection survives AppImage remounts**: settings store a stable `share/chiron/themes/<name>/` key (and still accept old absolute mount paths by folder name) instead of a transient `/tmp/.mount_…` path
 - **Bundled themes visible without `cmake --install`**: themes are mirrored into `build/share/chiron` and discovered by walking up from the binary
 - **Duplicate theme folders**: same folder name is deduped; a user copy under the writable config dir wins over the bundled copy
+- **`~/.local/share/chiron/themes` is no longer treated as install/AppImage share**: AppData overrides keep priority and their real path in settings
+- **Build-tree theme sync is build-time**: bundled themes re-copy on `cmake --build` when sources change (not configure-only)
+- **PlayHub**: drop unused `QtQuick.Particles` import
+- **Headless Heroic watchdog**: Electron/CEF games count as the running game; post-game cloud save-sync/downloads block force-close; abort cleans store-runner children
+- **`providers.gog.launch_helper`**: honored for Dark1HGL config roots over auto-discovered Dark1HGL
+- **Flatpak launches**: require the `flatpak` CLI before emitting/caching `flatpak run …` (Steam + GOG + game-index cache)
 - **9999999-in-1 Polystation**: Linux case-correct `select.wav` reference; picker name no longer ends in `-dev`
 - Reprise packaging no longer installs its `tools/` helper scripts into the AppImage/data dir
 

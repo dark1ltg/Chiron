@@ -29,6 +29,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
+#include <QStandardPaths>
 #include <QStringBuilder>
 #include <QUrl>
 
@@ -59,10 +60,49 @@ bool is_qrc_theme_path(const QString& path)
     return path.startsWith(QLatin1String(":/"));
 }
 
+bool is_xdg_appdata_theme_path(const QString& path)
+{
+    // XDG user AppData (`~/.local/share/chiron/...`) must never be treated as the
+    // install/AppImage share root — both contain the substring `/share/chiron/`.
+    return path.contains(QLatin1String("/.local/share/chiron/"));
+}
+
+bool is_install_share_theme_path(const QString& path)
+{
+    if (path.startsWith(QLatin1String("share/chiron/themes/")))
+        return true;
+    // Distro / AppImage / APPDIR installs.
+    if (path.contains(QLatin1String("/usr/share/chiron/themes/")))
+        return true;
+    // Build-tree mirror (`build/share/chiron/themes/...`) and similar prefixes,
+    // but not XDG `~/.local/share/chiron/themes/...`.
+    return path.contains(QLatin1String("/share/chiron/themes/"))
+        && !is_xdg_appdata_theme_path(path);
+}
+
 bool is_bundled_theme_settings_key(const QString& path)
 {
-    return path.startsWith(QLatin1String("share/chiron/themes/"))
-        || path.contains(QLatin1String("/share/chiron/themes/"));
+    return is_install_share_theme_path(path);
+}
+
+bool is_appimage_remount_theme_path(const QString& path)
+{
+    return path.contains(QLatin1String("/.mount_"))
+        && path.contains(QLatin1String("/share/chiron/themes/"));
+}
+
+bool path_under_dir(const QString& path, const QString& dir)
+{
+    if (dir.isEmpty())
+        return false;
+    const QString clean_dir = QDir::cleanPath(dir);
+    const QString clean_path = QDir::cleanPath(path);
+    if (clean_path == clean_dir)
+        return true;
+    const QString prefix = clean_dir.endsWith(QLatin1Char('/'))
+        ? clean_dir
+        : clean_dir + QLatin1Char('/');
+    return clean_path.startsWith(prefix);
 }
 
 int theme_location_priority(const QString& basedir)
@@ -72,10 +112,20 @@ int theme_location_priority(const QString& basedir)
 
     const QString writable = QDir::cleanPath(paths::writableConfigDir());
     const QString clean = QDir::cleanPath(basedir);
-    if (!writable.isEmpty() && clean.startsWith(writable))
+    if (path_under_dir(clean, writable))
         return 100;
 
-    if (basedir.contains(QLatin1String("/share/chiron/themes/")))
+    // User AppData / AppConfig theme overrides beat install/AppImage bundles.
+    if (is_xdg_appdata_theme_path(clean))
+        return 60;
+    using QSP = QStandardPaths;
+    for (const QString& loc : QSP::standardLocations(QSP::AppDataLocation)
+         + QSP::standardLocations(QSP::AppConfigLocation)) {
+        if (path_under_dir(clean, loc))
+            return 60;
+    }
+
+    if (is_install_share_theme_path(basedir) || is_install_share_theme_path(clean))
         return 40;
 
     return 70;
@@ -90,17 +140,18 @@ QString stable_theme_settings_key(const QString& root_dir)
     if (folder.isEmpty())
         return root_dir;
 
-    if (is_bundled_theme_settings_key(root_dir))
+    const QString clean_root = QDir::cleanPath(root_dir) + QLatin1Char('/');
+
+    if (is_bundled_theme_settings_key(root_dir) || is_appimage_remount_theme_path(root_dir))
         return QStringLiteral("share/chiron/themes/%1/").arg(folder);
 
     const QString configdir_path = QDir::cleanPath(paths::writableConfigDir()) + QLatin1Char('/');
-    const QString clean_root = QDir::cleanPath(root_dir) + QLatin1Char('/');
     if (clean_root.startsWith(configdir_path))
         return clean_root;
 
-    // Unknown absolute locations (including previous AppImage mount paths):
-    // persist by bundled-style folder key so remounts still resolve.
-    return QStringLiteral("share/chiron/themes/%1/").arg(folder);
+    // Portable / custom absolute locations keep their real path. Only volatile
+    // AppImage mount paths are rewritten to the stable share key above.
+    return clean_root;
 }
 
 // TODO: This could be optimized further, like the Pegasus provider code

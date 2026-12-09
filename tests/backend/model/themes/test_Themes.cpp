@@ -64,6 +64,7 @@ private slots:
     void remountPath_selectsThemeByFolderName();
     void bundledSettingsKey_selectsThemeByFolderName();
     void userTheme_winsOverBundledSameFolderName();
+    void appDataTheme_winsOverInstallShareSameFolderName();
 };
 
 void test_Themes::initTestCase()
@@ -169,6 +170,44 @@ void test_Themes::userTheme_winsOverBundledSameFolderName()
     QCOMPARE(themes.currentName(), QStringLiteral("User Dedupe Theme"));
     QCOMPARE(QFileInfo(themes.currentQmlDir()).absoluteFilePath(),
              QFileInfo(user_dir + QLatin1Char('/')).absoluteFilePath());
+}
+
+void test_Themes::appDataTheme_winsOverInstallShareSameFolderName()
+{
+    // Install/AppImage-style share (walk-up from the test binary) vs XDG AppData override.
+    QDir walk(QCoreApplication::applicationDirPath());
+    QString share_root;
+    for (int i = 0; i < 6; ++i) {
+        const QString candidate = walk.absoluteFilePath(QStringLiteral("share/chiron"));
+        if (QFileInfo::exists(candidate + QStringLiteral("/themes")) || i == 5) {
+            share_root = candidate;
+            break;
+        }
+        if (!walk.cdUp())
+            break;
+    }
+    QVERIFY(!share_root.isEmpty());
+
+    const QStringList app_data_roots = QStandardPaths::standardLocations(QStandardPaths::AppDataLocation);
+    QVERIFY(!app_data_roots.isEmpty());
+    QString app_data = app_data_roots.first();
+    app_data.replace(QRegularExpression(QStringLiteral("(/chiron){2}$")), QStringLiteral("/chiron"));
+
+    const QString install_theme = share_root + QStringLiteral("/themes/AppDataDedupe");
+    const QString appdata_theme = app_data + QStringLiteral("/themes/AppDataDedupe");
+    write_minimal_theme(install_theme, QStringLiteral("Install Share Theme"));
+    write_minimal_theme(appdata_theme, QStringLiteral("AppData Override Theme"));
+
+    AppSettings::general.theme = QStringLiteral("share/chiron/themes/AppDataDedupe/");
+
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Found theme .*"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Replacing theme folder `AppDataDedupe` .*"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Theme set to .*"));
+
+    model::Themes themes;
+    themes.postInit();
+
+    QCOMPARE(themes.currentName(), QStringLiteral("AppData Override Theme"));
 }
 
 

@@ -300,6 +300,8 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
     QJsonObject flatpak_obj;
     flatpak_obj[QStringLiteral("flatpak_heroic_installed")] =
         providers::is_flatpak_app_installed(QStringLiteral("com.heroicgameslauncher.hgl"));
+    flatpak_obj[QStringLiteral("flatpak_cli_available")] =
+        providers::is_flatpak_cli_available();
     out.append(flatpak_obj);
 
     QStringList config_candidates;
@@ -458,6 +460,7 @@ void add_steam_fingerprints(QJsonArray& out)
     QJsonObject runtime_obj;
     runtime_obj[QStringLiteral("steam_bin")] = QStandardPaths::findExecutable(QStringLiteral("steam"));
     runtime_obj[QStringLiteral("flatpak_steam_installed")] = flatpak_steam_installed;
+    runtime_obj[QStringLiteral("flatpak_cli_available")] = providers::is_flatpak_cli_available();
     out.append(runtime_obj);
 
     QStringList steam_roots;
@@ -644,6 +647,16 @@ bool cached_launch_commands_valid(const QJsonArray& games)
         if (tokens.isEmpty())
             continue;
         const QString& cmd = tokens.first();
+        // `flatpak run …` is not an absolute path, but still needs the CLI on PATH.
+        if (cmd.compare(QLatin1String("flatpak"), Qt::CaseInsensitive) == 0) {
+#ifdef Q_OS_LINUX
+            if (!providers::is_flatpak_cli_available()) {
+                Log::info(LOGMSG("Ignoring game index cache: cached Flatpak launch but `flatpak` CLI is missing"));
+                return false;
+            }
+#endif
+            continue;
+        }
         // Skip template variables like {file.path} or relative commands resolved via PATH/basedir.
         if (cmd.contains(QLatin1Char('{')) || !QFileInfo(cmd).isAbsolute())
             continue;

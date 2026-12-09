@@ -331,22 +331,6 @@ helpers::HeroicTransferKind active_heroic_transfer_kind(qint64 parent_pid)
     return detected;
 }
 
-bool name_is_heroic_helper_process(const QString& s)
-{
-    return s.contains(QLatin1String("heroic"))
-        || s.contains(QLatin1String("dark1hgl"))
-        || s.contains(QLatin1String("dark1-hgl"))
-        || s.contains(QLatin1String("gogdl"))
-        || s.contains(QLatin1String("legendary"))
-        || s.contains(QLatin1String("nile"))
-        || s.contains(QLatin1String("aria2c"))
-        || s.contains(QLatin1String("electron"))
-        || s.contains(QLatin1String("chrome-sandbox"))
-        || s.contains(QLatin1String("crashpad"))
-        || s == QLatin1String("zygote")
-        || s.contains(QLatin1String("broker"));
-}
-
 bool heroic_has_game_like_descendant(qint64 parent_pid)
 {
     for (qint64 child : find_descendant_pids(parent_pid)) {
@@ -356,9 +340,9 @@ bool heroic_has_game_like_descendant(qint64 parent_pid)
         QFile cf(proc_dir + QLatin1String("/comm"));
         if (cf.open(QIODevice::ReadOnly))
             comm = QString::fromLocal8Bit(cf.readAll()).trimmed().toLower();
+        const QStringList argv = read_proc_argv(proc_dir);
 
-        // Anything that is not a Heroic/Electron helper counts as the game (or Wine/Proton).
-        if (!name_is_heroic_helper_process(exe_name) && !name_is_heroic_helper_process(comm))
+        if (helpers::heroic_descendant_is_game_like(exe_name, comm, argv))
             return true;
     }
     return false;
@@ -784,6 +768,55 @@ HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
     return HeroicTransferKind::None;
 }
 
+bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm, const QStringList& argv)
+{
+    const auto is_store_runner = [](const QString& s) {
+        return s.contains(QLatin1String("heroic"))
+            || s.contains(QLatin1String("dark1hgl"))
+            || s.contains(QLatin1String("dark1-hgl"))
+            || s.contains(QLatin1String("gogdl"))
+            || s.contains(QLatin1String("legendary"))
+            || s.contains(QLatin1String("nile"))
+            || s.contains(QLatin1String("aria2c"));
+    };
+    // Chromium runtime noise under Heroic or under an Electron/CEF game — never the game itself.
+    const auto is_electron_runtime_noise = [](const QString& s) {
+        return s.contains(QLatin1String("chrome-sandbox"))
+            || s.contains(QLatin1String("crashpad"))
+            || s == QLatin1String("zygote")
+            || s == QLatin1String("broker")
+            || s.endsWith(QLatin1String("-broker"));
+    };
+
+    if (is_store_runner(exe_name) || is_store_runner(comm))
+        return false;
+    if (is_electron_runtime_noise(exe_name) || is_electron_runtime_noise(comm))
+        return false;
+
+    const auto argv_mentions_heroic = [&argv]() {
+        for (const QString& arg : argv) {
+            const QString lower = arg.toLower();
+            if (lower.contains(QLatin1String("heroic"))
+                || lower.contains(QLatin1String("dark1hgl"))
+                || lower.contains(QLatin1String("dark1-hgl"))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Do not treat Heroic's own Electron/CEF helpers as the game. A real Electron/CEF
+    // title under the same tree has game argv and must keep the watchdog waiting.
+    const bool looks_electron = exe_name.contains(QLatin1String("electron"))
+        || comm.contains(QLatin1String("electron"))
+        || exe_name.contains(QLatin1String("cef"))
+        || comm.contains(QLatin1String("cef"));
+    if (looks_electron && argv_mentions_heroic())
+        return false;
+
+    return true;
+}
+
 FlatpakPsState parse_flatpak_ps_output(const QString& output, const QString& app_id)
 {
     FlatpakPsState state;
@@ -1080,8 +1113,16 @@ void ProcessLauncher::abortStuckHeroicProcess()
     if (!fatal_err.isEmpty())
         emit processRuntimeError(fatal_err);
 
+    const qint64 heroic_pid = m_process->processId();
+    // Tear down store runners first so SIGKILL of the parent does not leave
+    // orphaned gogdl/legendary/aria2c helpers behind.
+    if (heroic_pid > 1)
+        kill_verified_heroic_children(heroic_pid);
+
     m_process->terminate();
     if (m_process && !m_process->waitForFinished(3000) && m_process && m_process->state() != QProcess::NotRunning) {
+        if (heroic_pid > 1)
+            kill_verified_heroic_children(heroic_pid);
         m_process->kill();
         if (m_process)
             m_process->waitForFinished(1000);
@@ -1124,6 +1165,13 @@ void ProcessLauncher::onTeardownComplete()
             }
 
             const qint64 heroic_pid = m_process ? m_process->processId() : 0;
+            // Never force-close while cloud save-sync / downloads are still running.
+            const bool transfer_active = heroic_pid > 1
+                && active_heroic_transfer_kind(heroic_pid) != helpers::HeroicTransferKind::None;
+            if (transfer_active) {
+                post_game_idle.invalidate();
+                continue;
+            }
             if (heroic_pid > 1 && heroic_has_game_like_descendant(heroic_pid)) {
                 saw_game_child = true;
                 post_game_idle.invalidate();

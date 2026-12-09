@@ -63,6 +63,7 @@ private slots:
     void singleton_lock_target();
     void heroic_process_matching();
     void heroic_transfer_argv_classification();
+    void heroic_game_like_descendant_classification();
     void heroic_fatal_error_detection();
     void heroic_closes_lingering_singleton_instance();
     void heroic_waits_for_save_sync_before_closing();
@@ -346,6 +347,47 @@ void test_ProcessLauncher::heroic_transfer_argv_classification()
         QStringLiteral("/opt/heroic/resources/app.asar.unpacked/build/bin/linux/gogdl"),
         QStringLiteral("save-sync"), QStringLiteral("/tmp/saves"), QStringLiteral("1"),
     }), HeroicTransferKind::SaveSync);
+}
+
+void test_ProcessLauncher::heroic_game_like_descendant_classification()
+{
+    // Wine/Proton/native game binary
+    QVERIFY(helpers::heroic_descendant_is_game_like(
+        QStringLiteral("Witcher3.exe"),
+        QStringLiteral("Witcher3.exe"),
+        { QStringLiteral("/home/matt/Games/witcher3/Witcher3.exe") }));
+
+    // Electron/CEF game (must NOT be dismissed just because the name is electron)
+    QVERIFY(helpers::heroic_descendant_is_game_like(
+        QStringLiteral("electron"),
+        QStringLiteral("electron"),
+        { QStringLiteral("/home/matt/Games/SomeGame/game"), QStringLiteral("--type=renderer") }));
+
+    // Heroic's own Electron helper
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("electron"),
+        QStringLiteral("electron"),
+        { QStringLiteral("/tmp/.mount_Heroic/heroic"), QStringLiteral("--no-sandbox") }));
+
+    // Store runners / transfer tools
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("gogdl"), QStringLiteral("gogdl"),
+        { QStringLiteral("gogdl"), QStringLiteral("save-sync") }));
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("aria2c"), QStringLiteral("aria2c"),
+        { QStringLiteral("/usr/bin/aria2c") }));
+
+    // Chromium runtime noise
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("chrome-sandbox"), QStringLiteral("chrome-sandbox"), {}));
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("zygote"), QStringLiteral("zygote"), {}));
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("broker"), QStringLiteral("broker"), {}));
+    // Substring "broker" alone must not hide a game named e.g. stockbroker
+    QVERIFY(helpers::heroic_descendant_is_game_like(
+        QStringLiteral("stockbroker"), QStringLiteral("stockbroker"),
+        { QStringLiteral("/games/stockbroker") }));
 }
 
 void test_ProcessLauncher::heroic_fatal_error_detection()

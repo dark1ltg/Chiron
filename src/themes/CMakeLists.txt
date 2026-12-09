@@ -22,6 +22,7 @@ set(CHIRON_BUNDLED_FILESYSTEM_THEMES
 )
 
 set(CHIRON_BUILD_THEMES_ROOT "${CMAKE_BINARY_DIR}/share/chiron/themes")
+set(CHIRON_THEME_STAMPS)
 
 foreach(theme IN LISTS CHIRON_BUNDLED_FILESYSTEM_THEMES)
     set(theme_src "${CMAKE_CURRENT_SOURCE_DIR}/${theme}")
@@ -29,16 +30,28 @@ foreach(theme IN LISTS CHIRON_BUNDLED_FILESYSTEM_THEMES)
         message(FATAL_ERROR "Bundled theme missing theme.cfg/theme.qml: ${theme}")
     endif()
 
-    # Uninstalled / developer runs
-    file(COPY "${theme_src}/"
-        DESTINATION "${CHIRON_BUILD_THEMES_ROOT}/${theme}"
-        PATTERN ".git" EXCLUDE
-        PATTERN ".github" EXCLUDE
-        PATTERN ".gitignore" EXCLUDE
-        PATTERN ".gitattributes" EXCLUDE
-        PATTERN ".DS_Store" EXCLUDE
-        PATTERN "tools" EXCLUDE
+    set(theme_dst "${CHIRON_BUILD_THEMES_ROOT}/${theme}")
+    set(theme_stamp "${theme_dst}/.chiron-theme-stamp")
+
+    # Rebuild-tree sync on every build when theme sources change (not configure-only).
+    file(GLOB_RECURSE theme_source_files CONFIGURE_DEPENDS "${theme_src}/*")
+    add_custom_command(
+        OUTPUT "${theme_stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${theme_dst}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${theme_src}" "${theme_dst}"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf
+            "${theme_dst}/.git"
+            "${theme_dst}/.github"
+            "${theme_dst}/tools"
+            "${theme_dst}/.gitignore"
+            "${theme_dst}/.gitattributes"
+            "${theme_dst}/.DS_Store"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${theme_stamp}"
+        DEPENDS ${theme_source_files}
+        COMMENT "Syncing bundled theme ${theme} into build tree"
+        VERBATIM
     )
+    list(APPEND CHIRON_THEME_STAMPS "${theme_stamp}")
 
     # cmake --install / AppImage AppDir
     install(
@@ -52,6 +65,8 @@ foreach(theme IN LISTS CHIRON_BUNDLED_FILESYSTEM_THEMES)
         PATTERN "tools" EXCLUDE
     )
 endforeach()
+
+add_custom_target(chiron_sync_bundled_themes ALL DEPENDS ${CHIRON_THEME_STAMPS})
 
 install(
     FILES

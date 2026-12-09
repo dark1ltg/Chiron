@@ -137,13 +137,15 @@ const QStringList& configDirs()
             paths << local_config_dir;
 
         // Packaged / build-tree theme data: walk up from the real binary dir
-        // looking for share/chiron. Covers AppImage (`usr/bin` → `usr/share/chiron`)
-        // and uninstalled builds (`build/src/app` → `build/share/chiron`).
+        // looking for share/chiron/themes. Covers AppImage (`usr/bin` → `usr/share/chiron`)
+        // and uninstalled builds (`build/src/app` → `build/share/chiron`). Bounded
+        // and requires a themes/ child so unrelated `share/chiron` dirs are ignored.
         {
             QDir dir(QCoreApplication::applicationDirPath());
             for (int i = 0; i < 6; ++i) {
                 const QString candidate = dir.absoluteFilePath(QStringLiteral("share/chiron"));
-                if (QFileInfo::exists(candidate)) {
+                if (QFileInfo::exists(candidate)
+                    && QFileInfo::exists(candidate + QStringLiteral("/themes"))) {
                     paths << candidate;
                     break;
                 }
@@ -155,8 +157,10 @@ const QStringList& configDirs()
         const QString appdir = qEnvironmentVariable("APPDIR");
         if (!appdir.isEmpty()) {
             const QString appdir_share = appdir + QStringLiteral("/usr/share/chiron");
-            if (QFileInfo::exists(appdir_share))
+            if (QFileInfo::exists(appdir_share)
+                && QFileInfo::exists(appdir_share + QStringLiteral("/themes"))) {
                 paths << appdir_share;
+            }
         }
 
         if (!AppSettings::general.portable) {

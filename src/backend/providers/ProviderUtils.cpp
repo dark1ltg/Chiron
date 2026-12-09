@@ -165,6 +165,11 @@ bool is_flatpak_app_installed(const QString& app_id)
     }
     return false;
 }
+
+bool is_flatpak_cli_available()
+{
+    return !QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty();
+}
 #endif // Q_OS_LINUX
 
 QString find_steam_call()
@@ -178,7 +183,10 @@ QString find_steam_call()
 
 #ifdef Q_OS_LINUX
     const QString flatpak_data_dir = steam_flatpak_data_dir();
+    // Library discovery can use FS-only Flatpak detection; launch commands need
+    // the `flatpak` CLI on PATH (often missing inside AppImages).
     if (is_flatpak_app_installed(STEAM_FLATPAK_PKG)
+        && is_flatpak_cli_available()
         && QFileInfo::exists(flatpak_data_dir + QLatin1String("steamapps"))) {
         return QLatin1String("flatpak run ") % STEAM_FLATPAK_PKG;
     }
