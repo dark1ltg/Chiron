@@ -210,7 +210,14 @@ void LoadContext::handle_general_attrib(const size_t lineno, const QString& key,
             AppSettings::general.locale = val;
             break;
         case ConfigEntryGeneralOption::THEME:
-            AppSettings::general.theme = ::clean_abs_path(QFileInfo(paths::writableConfigDir(), val));
+            // QRC builtins and remount-stable bundled keys must not be resolved
+            // under the writable config directory.
+            if (val.startsWith(QLatin1String(":/"))
+                || val.startsWith(QLatin1String("share/chiron/themes/"))) {
+                AppSettings::general.theme = val.endsWith(QLatin1Char('/')) ? val : (val + QLatin1Char('/'));
+            } else {
+                AppSettings::general.theme = ::clean_abs_path(QFileInfo(paths::writableConfigDir(), val));
+            }
             break;
     }
 }

@@ -2,6 +2,21 @@
 
 All notable changes to **Chiron** are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Curated community themes under `share/chiron/themes/` (will ship in the next AppImage build; available now from source/`main`)
+- `src/themes/THIRD_PARTY_NOTICES.md` for bundled theme attribution
+
+### Fixed
+
+- **Theme selection survives AppImage remounts**: settings store a stable `share/chiron/themes/<name>/` key (and still accept old absolute mount paths by folder name) instead of a transient `/tmp/.mount_…` path
+- **Bundled themes visible without `cmake --install`**: themes are mirrored into `build/share/chiron` and discovered by walking up from the binary
+- **Duplicate theme folders**: same folder name is deduped; a user copy under the writable config dir wins over the bundled copy
+- **9999999-in-1 Polystation**: Linux case-correct `select.wav` reference; picker name no longer ends in `-dev`
+- Reprise packaging no longer installs its `tools/` helper scripts into the AppImage/data dir
+
 ## [0.2.12] — 2026-12-08
 
 GOG / Heroic / Dark1HGL and AppImage launch hardening on top of 0.2.11.

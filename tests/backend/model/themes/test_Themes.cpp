@@ -17,8 +17,37 @@
 
 #include <QtTest/QtTest>
 
+#include "AppSettings.h"
 #include "Log.h"
+#include "Paths.h"
 #include "model/internal/settings/Themes.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QTextStream>
+
+
+namespace {
+void write_minimal_theme(const QString& theme_dir, const QString& display_name)
+{
+    QVERIFY(QDir().mkpath(theme_dir));
+
+    QFile cfg(theme_dir + QStringLiteral("/theme.cfg"));
+    QVERIFY(cfg.open(QIODevice::WriteOnly | QIODevice::Text));
+    QTextStream(&cfg) << "name: " << display_name << "\n"
+                      << "author: test\n"
+                      << "version: 1.0\n";
+    cfg.close();
+
+    QFile qml(theme_dir + QStringLiteral("/theme.qml"));
+    QVERIFY(qml.open(QIODevice::WriteOnly | QIODevice::Text));
+    QTextStream(&qml) << "import QtQuick 2.0\nItem {}\n";
+    qml.close();
+}
+} // namespace
 
 
 class test_Themes : public QObject {
@@ -32,10 +61,14 @@ private slots:
 
     void indexChange();
     void indexChange_data();
+    void remountPath_selectsThemeByFolderName();
+    void bundledSettingsKey_selectsThemeByFolderName();
+    void userTheme_winsOverBundledSameFolderName();
 };
 
 void test_Themes::initTestCase()
 {
+    QStandardPaths::setTestModeEnabled(true);
     Q_INIT_RESOURCE(themes);
     Log::init_qttest();
 
@@ -79,6 +112,63 @@ void test_Themes::indexChange_data()
     QTest::newRow("undefined (-1)") << -1; // there's always at least one theme
     QTest::newRow("out of range (pos)") << 999;
     QTest::newRow("out of range (neg)") << -999;
+}
+
+void test_Themes::remountPath_selectsThemeByFolderName()
+{
+    const QString theme_dir = paths::writableConfigDir() + QStringLiteral("/themes/PersistTheme");
+    write_minimal_theme(theme_dir, QStringLiteral("Persist Theme"));
+
+    AppSettings::general.theme =
+        QStringLiteral("/tmp/.mount_ChirXXXX/usr/share/chiron/themes/PersistTheme/");
+
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Found theme .*"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Theme set to .*"));
+
+    model::Themes themes;
+    themes.postInit();
+
+    QCOMPARE(themes.currentName(), QStringLiteral("Persist Theme"));
+    QVERIFY(themes.currentQmlDir().contains(QStringLiteral("PersistTheme")));
+}
+
+void test_Themes::bundledSettingsKey_selectsThemeByFolderName()
+{
+    const QString theme_dir = paths::writableConfigDir() + QStringLiteral("/themes/StableKeyTheme");
+    write_minimal_theme(theme_dir, QStringLiteral("Stable Key Theme"));
+
+    AppSettings::general.theme = QStringLiteral("share/chiron/themes/StableKeyTheme/");
+
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Found theme .*"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Theme set to .*"));
+
+    model::Themes themes;
+    themes.postInit();
+
+    QCOMPARE(themes.currentName(), QStringLiteral("Stable Key Theme"));
+}
+
+void test_Themes::userTheme_winsOverBundledSameFolderName()
+{
+    // Lower-priority path next to the test binary, then a writable-config override.
+    const QString bundled_dir = QCoreApplication::applicationDirPath()
+        + QStringLiteral("/themes/DedupeTheme");
+    const QString user_dir = paths::writableConfigDir() + QStringLiteral("/themes/DedupeTheme");
+    write_minimal_theme(bundled_dir, QStringLiteral("Bundled Dedupe Theme"));
+    write_minimal_theme(user_dir, QStringLiteral("User Dedupe Theme"));
+
+    AppSettings::general.theme = QStringLiteral("share/chiron/themes/DedupeTheme/");
+
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Found theme .*"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Replacing theme folder `DedupeTheme` .*"));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression("Theme set to .*"));
+
+    model::Themes themes;
+    themes.postInit();
+
+    QCOMPARE(themes.currentName(), QStringLiteral("User Dedupe Theme"));
+    QCOMPARE(QFileInfo(themes.currentQmlDir()).absoluteFilePath(),
+             QFileInfo(user_dir + QLatin1Char('/')).absoluteFilePath());
 }
 
 

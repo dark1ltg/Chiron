@@ -20,3 +20,8 @@
 | `pegasus-theme-reprise` | [ilyasturki/pegasus-theme-reprise](https://github.com/ilyasturki/pegasus-theme-reprise) |
 
 Each theme keeps its own upstream license/attribution files when present.
+See `THIRD_PARTY_NOTICES.md` for the full attribution table.
+
+Helper scripts under a theme's `tools/` directory are not installed into
+`share/chiron/themes` (dev-only). The next AppImage release will include these
+bundled themes; they are already on `main` for source builds.

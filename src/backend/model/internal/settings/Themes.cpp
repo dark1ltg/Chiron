@@ -24,7 +24,10 @@
 #include "utils/HashMap.h"
 #include "utils/PathTools.h"
 
+#include <QDir>
 #include <QDirIterator>
+#include <QFileInfo>
+#include <QHash>
 #include <QSet>
 #include <QStringBuilder>
 #include <QUrl>
@@ -38,6 +41,66 @@ QStringList theme_directories()
         path += QLatin1String("/themes/");
 
     return theme_dirs;
+}
+
+QString theme_folder_name(QString root_dir)
+{
+    while (root_dir.endsWith(QLatin1Char('/')))
+        root_dir.chop(1);
+    if (root_dir.isEmpty())
+        return {};
+
+    const int slash = root_dir.lastIndexOf(QLatin1Char('/'));
+    return slash >= 0 ? root_dir.mid(slash + 1) : root_dir;
+}
+
+bool is_qrc_theme_path(const QString& path)
+{
+    return path.startsWith(QLatin1String(":/"));
+}
+
+bool is_bundled_theme_settings_key(const QString& path)
+{
+    return path.startsWith(QLatin1String("share/chiron/themes/"))
+        || path.contains(QLatin1String("/share/chiron/themes/"));
+}
+
+int theme_location_priority(const QString& basedir)
+{
+    if (is_qrc_theme_path(basedir))
+        return 10;
+
+    const QString writable = QDir::cleanPath(paths::writableConfigDir());
+    const QString clean = QDir::cleanPath(basedir);
+    if (!writable.isEmpty() && clean.startsWith(writable))
+        return 100;
+
+    if (basedir.contains(QLatin1String("/share/chiron/themes/")))
+        return 40;
+
+    return 70;
+}
+
+QString stable_theme_settings_key(const QString& root_dir)
+{
+    if (is_qrc_theme_path(root_dir))
+        return root_dir;
+
+    const QString folder = theme_folder_name(root_dir);
+    if (folder.isEmpty())
+        return root_dir;
+
+    if (is_bundled_theme_settings_key(root_dir))
+        return QStringLiteral("share/chiron/themes/%1/").arg(folder);
+
+    const QString configdir_path = QDir::cleanPath(paths::writableConfigDir()) + QLatin1Char('/');
+    const QString clean_root = QDir::cleanPath(root_dir) + QLatin1Char('/');
+    if (clean_root.startsWith(configdir_path))
+        return clean_root;
+
+    // Unknown absolute locations (including previous AppImage mount paths):
+    // persist by bundled-style folder key so remounts still resolve.
+    return QStringLiteral("share/chiron/themes/%1/").arg(folder);
 }
 
 // TODO: This could be optimized further, like the Pegasus provider code
@@ -70,8 +133,6 @@ std::vector<model::ThemeEntry> find_available_themes()
     const auto META_KEY_VERSION(QStringLiteral("version"));
     const auto META_KEY_SUMMARY(QStringLiteral("summary"));
     const auto META_KEY_DESC(QStringLiteral("description"));
-    //const QString META_KEY_KEYWORDS(QStringLiteral("keywords"));
-    //const QString META_KEY_HOMEPAGE(QStringLiteral("homepage"));
 
     const auto E_FILE_MISSING = LOGMSG("No `%1` file found in `%2`, theme skipped");
     const auto E_KEY_MISSING = LOGMSG("There is no `%1` entry in `%2`, theme skipped");
@@ -82,6 +143,8 @@ std::vector<model::ThemeEntry> find_available_themes()
     std::vector<model::ThemeEntry> themes;
     themes.reserve(static_cast<size_t>(search_paths.count()));
     QSet<QString> seen_dirs;
+    QHash<QString, int> basename_priority;
+    QHash<QString, size_t> basename_index;
 
     for (auto& path : search_paths) {
         QDirIterator themedir(path, filters, flags);
@@ -112,8 +175,36 @@ std::vector<model::ThemeEntry> find_available_themes()
                 continue;
             }
 
+            const QString folder = theme_folder_name(basedir);
+            const int priority = theme_location_priority(basedir);
+            if (basename_priority.contains(folder)) {
+                if (priority <= basename_priority.value(folder)) {
+                    Log::info(LOGMSG("Skipping duplicate theme folder `%1` at `%2`")
+                        .arg(folder, basedir));
+                    continue;
+                }
+                const size_t replace_idx = basename_index.value(folder);
+                Log::info(LOGMSG("Replacing theme folder `%1` with higher-priority path `%2`")
+                    .arg(folder, basedir));
+                // add the qrc/file protocol prefix
+                const bool is_builtin = basedir.startsWith(QLatin1Char(':'));
+                qml_path = is_builtin
+                    ? QLatin1String("qrc://") % qml_path.midRef(1)
+                    : QUrl::fromLocalFile(qml_path).toString();
+                themes[replace_idx] = model::ThemeEntry(
+                    basedir,
+                    qml_path,
+                    metadata[META_KEY_NAME],
+                    metadata[META_KEY_AUTHOR],
+                    metadata[META_KEY_VERSION],
+                    metadata[META_KEY_SUMMARY],
+                    metadata[META_KEY_DESC]);
+                basename_priority.insert(folder, priority);
+                continue;
+            }
+
             // add the qrc/file protocol prefix
-            const bool is_builtin = basedir.startsWith(':');
+            const bool is_builtin = basedir.startsWith(QLatin1Char(':'));
             qml_path = is_builtin
                 ? QLatin1String("qrc://") % qml_path.midRef(1)
                 : QUrl::fromLocalFile(qml_path).toString();
@@ -126,6 +217,9 @@ std::vector<model::ThemeEntry> find_available_themes()
                 metadata[META_KEY_VERSION],
                 metadata[META_KEY_SUMMARY],
                 metadata[META_KEY_DESC]);
+
+            basename_priority.insert(folder, priority);
+            basename_index.insert(folder, themes.size() - 1);
 
             Log::info(LOGMSG("Found theme `%1` at `%2`")
                 .arg(themes.back().name, themes.back().root_dir));
@@ -194,16 +288,33 @@ bool Themes::select_theme(const QString& root_dir)
     if (root_dir.isEmpty())
         return false;
 
-    const QFileInfo root_finfo(paths::writableConfigDir(), root_dir);
+    const QString requested_folder = theme_folder_name(root_dir);
 
-    for (size_t idx = 0; idx < m_themes.size(); idx++) {
-        if (QFileInfo(m_themes.at(idx).root_dir) == root_finfo) {
-            m_current_idx = idx;
-            return true;
+    // Exact filesystem/qrc match (relative keys resolve under the writable config dir).
+    if (!is_bundled_theme_settings_key(root_dir)) {
+        const QFileInfo root_finfo = is_qrc_theme_path(root_dir)
+            ? QFileInfo(root_dir)
+            : QFileInfo(paths::writableConfigDir(), root_dir);
+
+        for (size_t idx = 0; idx < m_themes.size(); idx++) {
+            if (QFileInfo(m_themes.at(idx).root_dir) == root_finfo) {
+                m_current_idx = idx;
+                return true;
+            }
         }
     }
 
-    Log::warning(LOGMSG("Requested theme `%1` not found, falling back to default").arg(::pretty_path(root_finfo)));
+    // Stable bundled key or old AppImage absolute mount path: match by folder name.
+    if (!requested_folder.isEmpty()) {
+        for (size_t idx = 0; idx < m_themes.size(); idx++) {
+            if (theme_folder_name(m_themes.at(idx).root_dir) == requested_folder) {
+                m_current_idx = idx;
+                return true;
+            }
+        }
+    }
+
+    Log::warning(LOGMSG("Requested theme `%1` not found, falling back to default").arg(root_dir));
     return false;
 }
 
@@ -263,8 +374,8 @@ void Themes::setCurrentIndex(int idx_int)
     print_change();
     emit themeChanged(currentQmlDir());
 
-    // remember
-    AppSettings::general.theme = currentQmlDir();
+    // remember a remount-stable settings key (not a transient AppImage mount path)
+    AppSettings::general.theme = stable_theme_settings_key(currentQmlDir());
     AppSettings::save_config();
 }
 } // namespace model

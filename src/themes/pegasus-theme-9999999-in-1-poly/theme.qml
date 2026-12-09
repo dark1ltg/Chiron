@@ -10,7 +10,7 @@ FocusScope {
 	
     SoundEffect {
     id: selectSound
-    source: "assets/audio/Select.wav"
+    source: "assets/audio/select.wav"
     volume: 2.5
   }
   

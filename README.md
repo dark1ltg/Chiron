@@ -47,7 +47,7 @@ providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 
 ### Themes
 
-Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes in the AppImage (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 poly). Pick them under **Settings → Theme**.
+Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). They are on `main` and will be inside the **next** AppImage release; until then, build from source or wait for that release. Pick them under **Settings → Theme**.
 
 You can still add more:
 

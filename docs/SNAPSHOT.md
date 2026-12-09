@@ -54,7 +54,7 @@ providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 
 ### Themes
 
-Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes in the AppImage (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 poly). Pick them under **Settings → Theme**.
+Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). They are on `main` and will be inside the **next** AppImage release; until then, build from source or wait for that release. Pick them under **Settings → Theme**.
 
 You can still add more:
 
@@ -99,6 +99,21 @@ Chiron is a Linux-focused fork of [Pegasus Frontend](https://github.com/mmatyas/
 # Changelog
 
 All notable changes to **Chiron** are documented here.
+
+## [Unreleased]
+
+### Added
+
+- Curated community themes under `share/chiron/themes/` (will ship in the next AppImage build; available now from source/`main`)
+- `src/themes/THIRD_PARTY_NOTICES.md` for bundled theme attribution
+
+### Fixed
+
+- **Theme selection survives AppImage remounts**: settings store a stable `share/chiron/themes/<name>/` key (and still accept old absolute mount paths by folder name) instead of a transient `/tmp/.mount_…` path
+- **Bundled themes visible without `cmake --install`**: themes are mirrored into `build/share/chiron` and discovered by walking up from the binary
+- **Duplicate theme folders**: same folder name is deduped; a user copy under the writable config dir wins over the bundled copy
+- **9999999-in-1 Polystation**: Linux case-correct `select.wav` reference; picker name no longer ends in `-dev`
+- Reprise packaging no longer installs its `tools/` helper scripts into the AppImage/data dir
 
 ## [0.2.12] — 2026-12-08
 
