@@ -47,7 +47,16 @@ HeroicLaunchInfo extract_heroic_launch_info(const QString& command, const QStrin
 qint64 parse_singleton_lock_target(const QString& target, const QString& local_hostname = QString());
 bool matches_heroic_process(const QString& exe_path, const QString& comm, const QStringList& argv, const QString& expected_user_data_dir);
 HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv);
-bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm, const QStringList& argv);
+bool is_heroic_store_helper_process(
+    const QString& exe_path,
+    const QString& exe_name,
+    const QString& comm,
+    const QStringList& argv);
+bool heroic_descendant_is_game_like(
+    const QString& exe_name,
+    const QString& comm,
+    const QStringList& argv,
+    const QString& exe_path = QString());
 FlatpakPsState parse_flatpak_ps_output(const QString& output, const QString& app_id);
 QString detect_heroic_fatal_launch_error(const QString& line);
 #endif
@@ -96,7 +105,7 @@ private:
     void abortStuckHeroicProcess();
 #endif
 
-    void runProcess(const QString&, const QStringList&, const QString&);
+    void runProcess(const QString&, const QStringList&, const QString&, const QString& game_path);
 
     void beforeRun(const QString&);
     void afterRun();

@@ -29,6 +29,7 @@
 #include "platform/AndroidHelpers.h"
 #elif defined(Q_OS_LINUX)
 #include "platform/LinuxChildEnv.h"
+#include "providers/ProviderUtils.h"
 #endif
 
 #include <QCoreApplication>
@@ -335,14 +336,15 @@ bool heroic_has_game_like_descendant(qint64 parent_pid)
 {
     for (qint64 child : find_descendant_pids(parent_pid)) {
         const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
-        const QString exe_name = QFileInfo(read_symlink_raw(proc_dir + QLatin1String("/exe"))).fileName().toLower();
+        const QString exe_path = read_symlink_raw(proc_dir + QLatin1String("/exe"));
+        const QString exe_name = QFileInfo(exe_path).fileName().toLower();
         QString comm;
         QFile cf(proc_dir + QLatin1String("/comm"));
         if (cf.open(QIODevice::ReadOnly))
             comm = QString::fromLocal8Bit(cf.readAll()).trimmed().toLower();
         const QStringList argv = read_proc_argv(proc_dir);
 
-        if (helpers::heroic_descendant_is_game_like(exe_name, comm, argv))
+        if (helpers::heroic_descendant_is_game_like(exe_name, comm, argv, exe_path))
             return true;
     }
     return false;
@@ -352,24 +354,17 @@ void kill_verified_heroic_children(qint64 parent_pid)
 {
     for (qint64 child : find_descendant_pids(parent_pid)) {
         const QString proc_dir = QStringLiteral("/proc/%1").arg(child);
-        const QString exe_name = QFileInfo(read_symlink_raw(proc_dir + QLatin1String("/exe"))).fileName().toLower();
+        const QString exe_path = read_symlink_raw(proc_dir + QLatin1String("/exe"));
+        const QString exe_name = QFileInfo(exe_path).fileName().toLower();
         QString comm;
         QFile cf(proc_dir + QLatin1String("/comm"));
         if (cf.open(QIODevice::ReadOnly))
             comm = QString::fromLocal8Bit(cf.readAll()).trimmed().toLower();
+        const QStringList argv = read_proc_argv(proc_dir);
 
-        // Only Heroic/Dark1HGL helpers and known store runners — not every Electron
-        // descendant (a CEF/Electron game under the tree must not be SIGKILL'd).
-        const auto is_killable_helper = [](const QString& s) {
-            return s.contains(QLatin1String("heroic"))
-                || s.contains(QLatin1String("dark1hgl"))
-                || s.contains(QLatin1String("dark1-hgl"))
-                || s.contains(QLatin1String("gogdl"))
-                || s.contains(QLatin1String("legendary"))
-                || s.contains(QLatin1String("nile"))
-                || s.contains(QLatin1String("aria2c"));
-        };
-        if (is_killable_helper(exe_name) || is_killable_helper(comm))
+        // Only Heroic/Dark1HGL helpers and known store runners — not games whose
+        // names merely contain those tokens (e.g. Legendary.exe).
+        if (helpers::is_heroic_store_helper_process(exe_path, exe_name, comm, argv))
             ::kill(static_cast<pid_t>(child), SIGKILL);
     }
 }
@@ -401,8 +396,11 @@ bool wait_for_pids_exit(const std::vector<qint64>& pids, const QString& expected
 
 helpers::FlatpakPsState flatpak_heroic_state()
 {
+    const QString cmd = providers::flatpak_cli_path();
+    if (cmd.isEmpty())
+        return {};
+
     QProcess ps;
-    const QString cmd = QStringLiteral("flatpak");
     const QStringList args { QStringLiteral("ps"), QStringLiteral("--columns=application,pid") };
     ps.setProcessEnvironment(sanitized_child_environment(cmd, args));
     ps.start(cmd, args);
@@ -590,10 +588,19 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                 }
             }
 
+            // running=true with empty PIDs means we cannot verify transfers/games —
+            // refuse to kill the sandbox rather than risk an in-progress session.
             if (!transfer_active && !game_active && flatpak_heroic_state().running) {
+                if (fp_state.pids.empty()) {
+                    Log::warning(LOGMSG(
+                        "Flatpak Heroic appears running but PIDs are unavailable (%1); "
+                        "leaving it alone").arg(phase));
+                } else {
                 Log::info(LOGMSG("Closing Flatpak Heroic instance (%1)").arg(phase));
                 QProcess kill_proc;
-                const QString cmd = QStringLiteral("flatpak");
+                const QString cmd = providers::flatpak_cli_path().isEmpty()
+                    ? QStringLiteral("flatpak")
+                    : providers::flatpak_cli_path();
                 const QStringList args {
                     QStringLiteral("kill"),
                     QStringLiteral("com.heroicgameslauncher.hgl"),
@@ -610,6 +617,7 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                         break;
                     pump_ui_sleep(100);
                 }
+                } // else: pids available
             }
         }
     }
@@ -746,6 +754,68 @@ bool matches_heroic_process(
     return false;
 }
 
+bool path_mentions_heroic_launcher(const QString& path)
+{
+    const QString lower = path.toLower();
+    return lower.contains(QLatin1String("heroic"))
+        || lower.contains(QLatin1String("dark1hgl"))
+        || lower.contains(QLatin1String("dark1-hgl"));
+}
+
+bool is_heroic_store_helper_process(
+    const QString& exe_path,
+    const QString& exe_name,
+    const QString& comm,
+    const QStringList& argv)
+{
+    const auto stem_of = [](QString s) {
+        s = s.toLower();
+        if (s.endsWith(QLatin1String(".exe")))
+            s.chop(4);
+        return s;
+    };
+    const QString exe_stem = stem_of(exe_name);
+    const QString comm_stem = stem_of(comm);
+
+    const auto is_launcher_stem = [](const QString& stem) {
+        return stem.contains(QLatin1String("heroic"))
+            || stem.contains(QLatin1String("dark1hgl"))
+            || stem.contains(QLatin1String("dark1-hgl"));
+    };
+    if (is_launcher_stem(exe_stem) || is_launcher_stem(comm_stem))
+        return true;
+    if (path_mentions_heroic_launcher(exe_path))
+        return true;
+
+    const auto is_exact_cli = [](const QString& stem) {
+        return stem == QLatin1String("gogdl")
+            || stem == QLatin1String("legendary")
+            || stem == QLatin1String("nile")
+            || stem == QLatin1String("aria2c");
+    };
+
+    // Wine game binaries often end in .exe — never treat those as store CLIs
+    // unless they live under a Heroic/Dark1HGL tree (checked above via exe_path).
+    const bool exe_is_wine_game = exe_name.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)
+        || comm.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive);
+    if (exe_is_wine_game)
+        return false;
+
+    if (is_exact_cli(exe_stem) || is_exact_cli(comm_stem))
+        return true;
+
+    for (const QString& arg : argv) {
+        const QString base = stem_of(QFileInfo(arg).fileName());
+        if (!is_exact_cli(base))
+            continue;
+        if (path_mentions_heroic_launcher(arg))
+            return true;
+        if (!arg.contains(QLatin1Char('/')) && !arg.contains(QLatin1Char('\\')))
+            return true;
+    }
+    return false;
+}
+
 HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
 {
     if (argv.isEmpty())
@@ -790,17 +860,12 @@ HeroicTransferKind classify_heroic_transfer_argv(const QStringList& argv)
     return HeroicTransferKind::None;
 }
 
-bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm, const QStringList& argv)
+bool heroic_descendant_is_game_like(
+    const QString& exe_name,
+    const QString& comm,
+    const QStringList& argv,
+    const QString& exe_path)
 {
-    const auto is_store_runner = [](const QString& s) {
-        return s.contains(QLatin1String("heroic"))
-            || s.contains(QLatin1String("dark1hgl"))
-            || s.contains(QLatin1String("dark1-hgl"))
-            || s.contains(QLatin1String("gogdl"))
-            || s.contains(QLatin1String("legendary"))
-            || s.contains(QLatin1String("nile"))
-            || s.contains(QLatin1String("aria2c"));
-    };
     // Chromium runtime noise under Heroic or under an Electron/CEF game — never the game itself.
     const auto is_electron_runtime_noise = [](const QString& s) {
         return s.contains(QLatin1String("chrome-sandbox"))
@@ -810,8 +875,8 @@ bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm
             || s.endsWith(QLatin1String("-broker"));
     };
     // Short-lived wrappers / unix utilities during Proton/Wine startup must not
-    // arm the 10s post-game idle timer, and must not block pre-launch close
-    // (Heroic helpers often keep a `sleep` loop in tests and idle scripts).
+    // arm the 10s post-game idle timer, and must not block pre-launch close.
+    // Do NOT blanket-ignore python* — Ren'Py/Python games must count as the game.
     const auto is_transient_launch_noise = [](const QString& s) {
         return s == QLatin1String("bash")
             || s == QLatin1String("sh")
@@ -823,31 +888,30 @@ bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm
             || s == QLatin1String("cat")
             || s == QLatin1String("tee")
             || s == QLatin1String("wineboot")
-            || s == QLatin1String("start.exe")
-            || s.startsWith(QLatin1String("python"));
+            || s == QLatin1String("start.exe");
     };
 
-    if (is_store_runner(exe_name) || is_store_runner(comm))
+    if (is_heroic_store_helper_process(exe_path, exe_name, comm, argv))
         return false;
     if (is_electron_runtime_noise(exe_name) || is_electron_runtime_noise(comm))
         return false;
     if (is_transient_launch_noise(exe_name) || is_transient_launch_noise(comm))
         return false;
 
-    // python/env wrappers running legendary/gogdl/nile are store tools, not games.
-    for (const QString& arg : argv) {
-        const QString base = QFileInfo(arg).fileName().toLower();
-        if (base.contains(QLatin1String("gogdl"))
-            || base.contains(QLatin1String("legendary"))
-            || base.contains(QLatin1String("nile"))
-            || base.contains(QLatin1String("aria2c"))) {
-            return false;
+    // python wrappers running store CLIs (not Ren'Py games).
+    if (exe_name.startsWith(QLatin1String("python")) || comm.startsWith(QLatin1String("python"))) {
+        for (const QString& arg : argv) {
+            const QString base = QFileInfo(arg).fileName().toLower();
+            if (base == QLatin1String("gogdl")
+                || base == QLatin1String("legendary")
+                || base == QLatin1String("nile")
+                || base.startsWith(QLatin1String("gogdl"))
+                || base.startsWith(QLatin1String("legendary"))) {
+                return false;
+            }
         }
     }
 
-    // Heroic/Dark1HGL Electron helpers: match the *binary basename* only.
-    // Do not scan full argv paths — games under ~/Games/Heroic/<title>/ would
-    // false-positive and look like helpers.
     const auto argv0_is_heroic_launcher = [&argv]() {
         if (argv.isEmpty())
             return false;
@@ -856,13 +920,31 @@ bool heroic_descendant_is_game_like(const QString& exe_name, const QString& comm
             || base.contains(QLatin1String("dark1hgl"))
             || base.contains(QLatin1String("dark1-hgl"));
     };
+    const auto argv_has_heroic_user_data = [&argv]() {
+        for (const QString& arg : argv) {
+            const QString lower = arg.toLower();
+            if ((lower.contains(QLatin1String("user-data-dir"))
+                 || lower.contains(QLatin1String("/.config/")))
+                && (lower.contains(QLatin1String("heroic"))
+                    || lower.contains(QLatin1String("dark1hgl"))
+                    || lower.contains(QLatin1String("dark1-hgl")))) {
+                return true;
+            }
+        }
+        return false;
+    };
 
     const bool looks_electron = exe_name.contains(QLatin1String("electron"))
         || comm.contains(QLatin1String("electron"))
         || exe_name.contains(QLatin1String("cef"))
         || comm.contains(QLatin1String("cef"));
-    if (looks_electron && argv0_is_heroic_launcher())
+    // Heroic helpers may use argv0=electron; detect via launcher basename or profile dir.
+    if (looks_electron
+        && (argv0_is_heroic_launcher()
+            || argv_has_heroic_user_data()
+            || path_mentions_heroic_launcher(exe_path))) {
         return false;
+    }
 
     return true;
 }
@@ -1007,11 +1089,14 @@ void ProcessLauncher::onLaunchRequested(const model::GameFile* q_gamefile)
     workdir = helpers::abs_workdir(workdir, game.launchCmdBasedir(), default_workdir);
 
 
-    beforeRun(gamefile.fileinfo().absoluteFilePath());
-    runProcess(command, args, workdir);
+    runProcess(command, args, workdir, gamefile.fileinfo().absoluteFilePath());
 }
 
-void ProcessLauncher::runProcess(const QString& command, const QStringList& args, const QString& workdir)
+void ProcessLauncher::runProcess(
+    const QString& command,
+    const QStringList& args,
+    const QString& workdir,
+    const QString& game_path)
 {
     Log::info(LOGMSG("Executing command: [`%1`]").arg(serialize_command(command, args)));
     Log::info(LOGMSG("Working directory: `%1`").arg(::pretty_path(workdir)));
@@ -1026,10 +1111,9 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
     m_heroic_abort_triggered = false;
 
     if (m_heroic_launch.is_heroic_launch) {
-        // Close any pre-existing GUI/tray instance *before* allocating m_process.
-        // close_heroic_instances pumps Qt events while waiting on save-sync; if
-        // m_process already existed in NotRunning state, a re-entered launch
-        // request could afterRun() it mid-setup.
+        // Close any pre-existing GUI/tray instance *before* allocating m_process
+        // and before beforeRun(), so a busy session never fires PROCESS_STARTED
+        // / TerminalKbd without a matching finish.
         m_launch_preparing = true;
         const bool ready = close_heroic_instances(m_heroic_launch, QStringLiteral("before launch"));
         m_launch_preparing = false;
@@ -1039,12 +1123,12 @@ void ProcessLauncher::runProcess(const QString& command, const QStringList& args
                 "holds its session lock; try launching again when that finishes.");
             Log::warning(message);
             emit processLaunchError(message);
-            afterRun();
             return;
         }
     }
 #endif
 
+    beforeRun(game_path);
     m_process = new QProcess(this);
 
     // set up signals and slots
@@ -1216,13 +1300,25 @@ void ProcessLauncher::onTeardownComplete()
 
             const qint64 heroic_pid = m_process ? m_process->processId() : 0;
             // Never force-close while cloud save-sync / downloads are still running.
-            // Also restart the "no game seen" budget so a long pre-launch sync does
-            // not burn the 120s window before the real game process appears.
+            // Restart the "no game seen" budget so a long pre-launch sync does not
+            // burn the 120s window — but cap total transfer wait so a wedged
+            // aria2c/save-sync cannot park Chiron forever after UI teardown.
+            constexpr int kMaxTransferWaitMs = 600000; // 10 minutes
             const bool transfer_active = heroic_pid > 1
                 && active_heroic_transfer_kind(heroic_pid) != helpers::HeroicTransferKind::None;
             if (transfer_active) {
                 post_game_idle.invalidate();
-                overall_timer.restart();
+                if (overall_timer.elapsed() >= kMaxTransferWaitMs) {
+                    Log::warning(LOGMSG(
+                        "Headless Heroic/Dark1HGL transfer did not finish within %1s; closing it")
+                        .arg(kMaxTransferWaitMs / 1000));
+                    if (!m_heroic_abort_triggered) {
+                        m_heroic_fatal_error = LOGMSG(
+                            "Heroic/Dark1HGL cloud sync or download stalled; closing the helper");
+                        abortStuckHeroicProcess();
+                    }
+                    break;
+                }
                 continue;
             }
             if (heroic_pid > 1 && heroic_has_game_like_descendant(heroic_pid)) {
@@ -1255,7 +1351,10 @@ void ProcessLauncher::onTeardownComplete()
         if (m_process) {
             drainHeroicOutput(/*flush_remaining=*/true);
             if (m_process->state() != QProcess::NotRunning) {
+                const qint64 pid = m_process->processId();
                 if (m_heroic_abort_triggered) {
+                    if (pid > 1)
+                        kill_verified_heroic_children(pid);
                     m_process->kill();
                     m_process->waitForFinished(5000);
                 } else if (!m_process->waitForFinished(5000)
@@ -1263,6 +1362,8 @@ void ProcessLauncher::onTeardownComplete()
                            && m_process->state() != QProcess::NotRunning) {
                     Log::warning(LOGMSG(
                         "Headless Heroic/Dark1HGL did not exit promptly after the game; killing it"));
+                    if (pid > 1)
+                        kill_verified_heroic_children(pid);
                     m_process->kill();
                     m_process->waitForFinished(5000);
                 }
@@ -1270,7 +1371,19 @@ void ProcessLauncher::onTeardownComplete()
         }
     }
     else {
-        m_process->waitForFinished(-1);
+        // Bound even non-no-gui waits so a stuck GUI Heroic cannot freeze Chiron.
+        constexpr int kGuiHeroicMaxWaitMs = 3600000; // 1 hour
+        if (!m_process->waitForFinished(kGuiHeroicMaxWaitMs)
+            && m_process
+            && m_process->state() != QProcess::NotRunning) {
+            Log::warning(LOGMSG("External process did not exit within %1s; killing it")
+                .arg(kGuiHeroicMaxWaitMs / 1000));
+            const qint64 pid = m_process->processId();
+            if (m_heroic_launch.is_heroic_launch && pid > 1)
+                kill_verified_heroic_children(pid);
+            m_process->kill();
+            m_process->waitForFinished(5000);
+        }
     }
 #else
     m_process->waitForFinished(-1);
@@ -1279,6 +1392,11 @@ void ProcessLauncher::onTeardownComplete()
     // even if Qt did not deliver QProcess::finished synchronously.
     if (m_process) {
         if (m_process->state() != QProcess::NotRunning) {
+#ifdef Q_OS_LINUX
+            const qint64 pid = m_process->processId();
+            if (m_heroic_launch.is_heroic_launch && pid > 1)
+                kill_verified_heroic_children(pid);
+#endif
             m_process->kill();
             m_process->waitForFinished(1000);
         }
@@ -1389,11 +1507,11 @@ void ProcessLauncher::afterRun()
     m_heroic_abort_triggered = false;
 #endif
 #ifndef Q_OS_ANDROID
-    if (!m_process)
-        return;
-    m_process->disconnect(this);
-    m_process->deleteLater();
-    m_process = nullptr;
+    if (m_process) {
+        m_process->disconnect(this);
+        m_process->deleteLater();
+        m_process = nullptr;
+    }
 #endif
 
     ScriptRunner::run(ScriptEvent::PROCESS_FINISHED);

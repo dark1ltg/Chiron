@@ -125,7 +125,6 @@ void delete_cached_json(const QString& provider_prefix,
 
 
 #ifdef Q_OS_LINUX
-namespace {
 // Flatpak host data always lives under the real OS home, not PEGASUS_HOME/CHIRON_HOME.
 QString real_home_path()
 {
@@ -134,7 +133,6 @@ QString real_home_path()
         return QString::fromLocal8Bit(home_env);
     return QDir::homePath();
 }
-} // namespace
 
 QString steam_flatpak_data_dir() {
     return real_home_path()

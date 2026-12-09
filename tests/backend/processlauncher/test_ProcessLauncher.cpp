@@ -363,6 +363,17 @@ void test_ProcessLauncher::heroic_game_like_descendant_classification()
         QStringLiteral("Witcher3.exe"),
         { QStringLiteral("/home/matt/Games/witcher3/Witcher3.exe") }));
 
+    // Game titled Legendary.exe must NOT be treated as the Legendary store CLI
+    QVERIFY(helpers::heroic_descendant_is_game_like(
+        QStringLiteral("Legendary.exe"),
+        QStringLiteral("Legendary.exe"),
+        { QStringLiteral("/home/matt/Games/Legendary/Legendary.exe") }));
+    QVERIFY(!helpers::is_heroic_store_helper_process(
+        QStringLiteral("/home/matt/Games/Legendary/Legendary.exe"),
+        QStringLiteral("Legendary.exe"),
+        QStringLiteral("Legendary.exe"),
+        { QStringLiteral("/home/matt/Games/Legendary/Legendary.exe") }));
+
     // Electron/CEF game (must NOT be dismissed just because the name is electron)
     QVERIFY(helpers::heroic_descendant_is_game_like(
         QStringLiteral("electron"),
@@ -381,6 +392,19 @@ void test_ProcessLauncher::heroic_game_like_descendant_classification()
         QStringLiteral("electron"),
         { QStringLiteral("/tmp/.mount_Heroic/heroic"), QStringLiteral("--no-sandbox") }));
 
+    // Heroic helper with argv0=electron but profile dir in argv
+    QVERIFY(!helpers::heroic_descendant_is_game_like(
+        QStringLiteral("electron"),
+        QStringLiteral("electron"),
+        { QStringLiteral("electron"), QStringLiteral("--user-data-dir=/home/matt/.config/heroic") },
+        QStringLiteral("/usr/lib/electron/electron")));
+
+    // Ren'Py / Python game must count as the running game
+    QVERIFY(helpers::heroic_descendant_is_game_like(
+        QStringLiteral("python3"),
+        QStringLiteral("python3"),
+        { QStringLiteral("python3"), QStringLiteral("/home/matt/Games/RenPyGame/game.py") }));
+
     // Store runners / transfer tools
     QVERIFY(!helpers::heroic_descendant_is_game_like(
         QStringLiteral("gogdl"), QStringLiteral("gogdl"),
@@ -391,6 +415,12 @@ void test_ProcessLauncher::heroic_game_like_descendant_classification()
     QVERIFY(!helpers::heroic_descendant_is_game_like(
         QStringLiteral("python3"), QStringLiteral("python3"),
         { QStringLiteral("python3"), QStringLiteral("/opt/legendary"), QStringLiteral("sync-saves") }));
+    QVERIFY(helpers::is_heroic_store_helper_process(
+        QStringLiteral("/opt/heroic/resources/app.asar.unpacked/build/bin/linux/legendary"),
+        QStringLiteral("legendary"),
+        QStringLiteral("legendary"),
+        { QStringLiteral("/opt/heroic/resources/app.asar.unpacked/build/bin/linux/legendary"),
+          QStringLiteral("launch"), QStringLiteral("app") }));
 
     // Transient Proton/Wine launch noise / idle helpers
     QVERIFY(!helpers::heroic_descendant_is_game_like(

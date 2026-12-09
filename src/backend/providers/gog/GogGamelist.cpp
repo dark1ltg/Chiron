@@ -843,8 +843,15 @@ void append_heroic_entries(
             continue;
 
         const QString launch_prefix = launch_prefix_for_root(launchers, root, dark1hgl_root_has_games, log_tag);
-        if (launch_prefix.isEmpty())
+        if (launch_prefix.isEmpty()) {
+            if (is_flatpak_heroic_root(root)) {
+                Log::warning(log_tag, LOGMSG(
+                    "Found Flatpak Heroic GOG installs under `%1`, but the host `flatpak` CLI "
+                    "is missing; skipping those titles until Flatpak is available.")
+                    .arg(root));
+            }
             continue;
+        }
 
         if (!QFileInfo::exists(root + QStringLiteral("/gog_store/config.json"))) {
             Log::warning(log_tag, LOGMSG(
@@ -963,9 +970,10 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
         }
     }
 
-    // One entry per GOG id (and per install_dir for ID-less native installs).
-    // Prefer a launch whose install/workdir actually exists.
-    HashMap<QString, size_t> id_index;
+    // Dedupe by GOG id *and* install dir so two usable copies of the same
+    // product (e.g. SSD + HDD) both survive. Same-dir native/Heroic pairs still
+    // collapse, preferring a launch whose install actually exists.
+    HashMap<QString, size_t> id_dir_index;
     QSet<QString> seen_idless_dirs;
     std::vector<GogEntry> out;
     out.reserve(entries.size());
@@ -973,6 +981,10 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
     auto entry_usable = [](const GogEntry& entry) -> bool {
         // For Heroic, `exe` is the install path or game binary — not the fallback workdir.
         return QFileInfo::exists(entry.exe);
+    };
+    auto merge_key = [](const GogEntry& entry) -> QString {
+        const QString dir_key = canonical_dir_key(entry.install_dir);
+        return entry.id % QChar('\0') % dir_key;
     };
 
     for (GogEntry& entry : entries) {
@@ -987,9 +999,10 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
             continue;
         }
 
-        const auto it = id_index.find(entry.id);
-        if (it == id_index.end()) {
-            id_index.emplace(entry.id, out.size());
+        const QString key = merge_key(entry);
+        const auto it = id_dir_index.find(key);
+        if (it == id_dir_index.end()) {
+            id_dir_index.emplace(key, out.size());
             out.emplace_back(std::move(entry));
             continue;
         }

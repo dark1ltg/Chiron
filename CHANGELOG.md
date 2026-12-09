@@ -26,6 +26,18 @@ All notable changes to **Chiron** are documented here.
 - **Flatpak CLI**: resolve `/usr/bin/flatpak` when AppImage PATH is stripped; Lutris Flatpak library indexed; Lutris binary presence fingerprinted in the game-index cache
 - **9999999-in-1 Polystation**: Linux case-correct `select.wav` reference; picker name no longer ends in `-dev`
 - Reprise packaging no longer installs its `tools/` helper scripts into the AppImage/data dir
+- **Store-helper matching**: exact basename/token checks so games like `Legendary.exe` are not SIGKILL'd as Legendary CLI helpers
+- **Flatpak Heroic close**: refuse `flatpak kill` when PIDs are unavailable; use absolute Flatpak CLI for ps/kill
+- **Busy Heroic launch**: never emit `PROCESS_STARTED` / enable TerminalKbd when the session lock is still held
+- **Heroic watchdog**: cap transfer wait at 10 minutes; bound non-`--no-gui` waits; kill store-runner children on fallback SIGKILL paths
+- **Ren'Py / Python games**: count as the running game (only python+store-CLI wrappers are ignored)
+- **Heroic Electron helpers**: detect via `--user-data-dir` / profile path even when argv0 is `electron`
+- **Scan NoGames flash**: set `scanner.running` before clearing the library
+- **Lutris**: prefer the datadir that has `pga.db`; refuse dead `lutris`/`flatpak` launch prefixes; escape Flatpak CLI paths
+- **Steam**: use real `$HOME` for `~/.steam/steam`; escape Flatpak CLI; skip bare `steam` when not on PATH
+- **Game-index cache v9**: fingerprint Flatpak CLI path + ES2 emulator binaries; validate cached `steam` / relative PATH launch commands
+- **ES2**: expand `~` in `installdir`
+- **GOG**: warn when Flatpak Heroic games are skipped for a missing CLI; keep multiple usable installs of the same product id
 
 ## [0.2.12] — 2026-12-08
 

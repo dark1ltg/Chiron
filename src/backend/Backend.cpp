@@ -290,6 +290,10 @@ void Backend::onScanRequested(const bool force_refresh)
         return;
     }
 
+    // Mark the scanner as running *before* clearing the library so themes that
+    // key off scanner.running (and treat an empty library as NoGames) do not
+    // flash the empty-state screen between clear and the async scanStarted.
+    m_api_private->scannerPtr()->onScanStarted();
     m_api_public->clearGameData();
     m_providerman->run(force_refresh);
 }

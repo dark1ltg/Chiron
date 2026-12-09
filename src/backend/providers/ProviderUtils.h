@@ -39,6 +39,8 @@ void delete_cached_json(const QString& provider_prefix,
 #endif // WITH_JSON_CACHE
 
 #ifdef Q_OS_LINUX
+// Real OS $HOME (not CHIRON_HOME/PEGASUS_HOME) — Flatpak host data lives here.
+QString real_home_path();
 QString steam_flatpak_data_dir();
 bool is_flatpak_app_installed(const QString& app_id);
 bool is_flatpak_cli_available();

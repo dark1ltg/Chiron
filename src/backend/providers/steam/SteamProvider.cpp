@@ -23,6 +23,7 @@
 #include "providers/SearchContext.h"
 #include "providers/steam/SteamGamelist.h"
 #include "providers/steam/SteamMetadata.h"
+#include "utils/CommandTokenizer.h"
 #include "utils/StdHelpers.h"
 
 #include <QDir>
@@ -60,7 +61,7 @@ std::vector<SteamInstallation> find_steam_installations()
         if (!flatpak.isEmpty()) {
             candidates.push_back({
                 providers::steam_flatpak_data_dir(),
-                flatpak + QStringLiteral(" run ") + flatpak_pkg,
+                ::utils::escape_command(flatpak) + QStringLiteral(" run ") + flatpak_pkg,
             });
         }
     }
@@ -80,8 +81,11 @@ std::vector<SteamInstallation> find_steam_installations()
         candidates.push_back({ dir + QLatin1String("/Steam/"), native_call });
 
 #ifdef Q_OS_LINUX
-    // in addition on Linux, ~/.steam/steam
-    candidates.push_back({ paths::homePath() + QLatin1String("/.steam/steam/"), native_call });
+    // Flatpak host data is under real $HOME, not CHIRON_HOME/PEGASUS_HOME.
+    candidates.push_back({
+        providers::real_home_path() + QLatin1String("/.steam/steam/"),
+        native_call,
+    });
 #endif // linux
 #endif // unix
 
@@ -92,6 +96,14 @@ std::vector<SteamInstallation> find_steam_installations()
             return;
         if (require_steamapps && !QFileInfo::exists(inst.datadir + QLatin1String("steamapps")))
             return;
+#ifdef Q_OS_LINUX
+        // Refuse bare `steam` when it is not on PATH — Flatpak-only installs
+        // reached via ~/.steam/steam must not cache a dead launch command.
+        if (inst.steam_call.compare(QLatin1String("steam"), Qt::CaseInsensitive) == 0
+            && QStandardPaths::findExecutable(QStringLiteral("steam")).isEmpty()) {
+            return;
+        }
+#endif
         const QString canonical = QFileInfo(inst.datadir).canonicalFilePath();
         const QString key = canonical.isEmpty() ? QDir::cleanPath(inst.datadir) : canonical;
         if (seen_canonical.contains(key))

@@ -85,9 +85,11 @@ void ProviderManager::run(const bool force_refresh)
     m_found_games.clear();
     m_found_collections.clear();
 
-    m_future = QtConcurrent::run([this, force_refresh]{
-        emit scanStarted();
+    // Emit synchronously so UI state flips before the worker starts (and before
+    // Backend::clearGameData when callers mark the scanner running first).
+    emit scanStarted();
 
+    m_future = QtConcurrent::run([this, force_refresh]{
         providers::SearchContext sctx;
         sctx.enable_network();
 

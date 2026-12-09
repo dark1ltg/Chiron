@@ -19,6 +19,7 @@
 
 #include "Log.h"
 #include "Paths.h"
+#include "providers/ProviderUtils.h"
 #include "providers/es2/Es2Games.h"
 #include "providers/es2/Es2Metadata.h"
 #include "providers/es2/Es2Systems.h"
@@ -49,9 +50,12 @@ Provider& Es2Provider::run(SearchContext& sctx)
 {
     std::vector<QString> possible_config_dirs = [this]{
         const auto option_it = options().find(QStringLiteral("installdir"));
-        return (option_it != options().cend() && !option_it->second.empty() && !option_it->second.front().isEmpty())
-            ? std::vector<QString>{ QDir::cleanPath(option_it->second.front()) + QLatin1Char('/') }
-            : default_config_paths();
+        if (option_it != options().cend() && !option_it->second.empty() && !option_it->second.front().isEmpty()) {
+            const QString expanded = providers::expand_home_path(option_it->second.front());
+            if (!expanded.isEmpty())
+                return std::vector<QString>{ QDir::cleanPath(expanded) + QLatin1Char('/') };
+        }
+        return default_config_paths();
     }();
 
     // Find systems

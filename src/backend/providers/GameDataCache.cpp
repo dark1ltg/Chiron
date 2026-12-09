@@ -53,7 +53,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 8;
+constexpr int CACHE_SCHEMA_VERSION = 9;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -302,6 +302,7 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
         providers::is_flatpak_app_installed(QStringLiteral("com.heroicgameslauncher.hgl"));
     flatpak_obj[QStringLiteral("flatpak_cli_available")] =
         providers::is_flatpak_cli_available();
+    flatpak_obj[QStringLiteral("flatpak_cli")] = providers::flatpak_cli_path();
     out.append(flatpak_obj);
 
     QStringList config_candidates;
@@ -461,6 +462,8 @@ void add_steam_fingerprints(QJsonArray& out)
     runtime_obj[QStringLiteral("steam_bin")] = QStandardPaths::findExecutable(QStringLiteral("steam"));
     runtime_obj[QStringLiteral("flatpak_steam_installed")] = flatpak_steam_installed;
     runtime_obj[QStringLiteral("flatpak_cli_available")] = providers::is_flatpak_cli_available();
+    // Absolute CLI path so AppImage PATH changes invalidate relative `flatpak run` caches.
+    runtime_obj[QStringLiteral("flatpak_cli")] = providers::flatpak_cli_path();
     out.append(runtime_obj);
 
     QStringList steam_roots;
@@ -470,7 +473,7 @@ void add_steam_fingerprints(QJsonArray& out)
     const QStringList std_paths = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
     for (const QString& dir : std_paths)
         steam_roots << (dir + QLatin1String("/Steam"));
-    steam_roots << (paths::homePath() + QLatin1String("/.steam/steam"));
+    steam_roots << (providers::real_home_path() + QLatin1String("/.steam/steam"));
 
     QSet<QString> seen_roots;
     QStringList steamapps_dirs;
@@ -620,7 +623,9 @@ void add_es2_fingerprints(QJsonArray& out, const providers::Provider* const es2_
     }
 
     QStringList tracked_files;
+    QStringList emulator_bins;
     const QRegularExpression re_sys_path(QStringLiteral("<path>([^<]+)</path>"));
+    const QRegularExpression re_sys_cmd(QStringLiteral("<command>([^<]+)</command>"));
     for (const QString& dir : qAsConst(config_dirs)) {
         const QString systems_cfg = QDir(dir).absoluteFilePath(QStringLiteral("es_systems.cfg"));
         if (QFileInfo::exists(systems_cfg)) {
@@ -637,6 +642,28 @@ void add_es2_fingerprints(QJsonArray& out, const providers::Provider* const es2_
                     const QString sys_gamelist = QDir(sys_path).absoluteFilePath(QStringLiteral("gamelist.xml"));
                     if (QFileInfo::exists(sys_gamelist))
                         tracked_files.append(sys_gamelist);
+                }
+
+                // Fingerprint emulator binaries so replacing/removing a relative
+                // command on PATH (or an absolute path) invalidates the cache.
+                QRegularExpressionMatchIterator cit = re_sys_cmd.globalMatch(xml);
+                while (cit.hasNext()) {
+                    QString cmd = cit.next().captured(1).trimmed();
+                    cmd.replace(QLatin1String("%ROM%"), QLatin1String("{file.path}"))
+                       .replace(QLatin1String("%ROM_RAW%"), QLatin1String("{file.path}"))
+                       .replace(QLatin1String("%BASENAME%"), QLatin1String("{file.basename}"));
+                    const QStringList tokens = ::utils::tokenize_command(cmd);
+                    if (tokens.isEmpty())
+                        continue;
+                    const QString& exe = tokens.first();
+                    if (exe.contains(QLatin1Char('{')))
+                        continue;
+                    if (QFileInfo(exe).isAbsolute()) {
+                        emulator_bins.append(exe);
+                    } else if (!exe.contains(QLatin1Char('/')) && !exe.contains(QLatin1Char('\\'))) {
+                        const QString resolved = QStandardPaths::findExecutable(exe);
+                        emulator_bins.append(resolved.isEmpty() ? exe : resolved);
+                    }
                 }
             }
         }
@@ -656,6 +683,19 @@ void add_es2_fingerprints(QJsonArray& out, const providers::Provider* const es2_
     tracked_files.sort();
     for (const QString& path : qAsConst(tracked_files))
         add_file_fingerprint(out, path);
+
+    emulator_bins.removeDuplicates();
+    emulator_bins.sort();
+    for (const QString& path : qAsConst(emulator_bins)) {
+        if (QFileInfo(path).isAbsolute())
+            add_file_fingerprint(out, path);
+        else {
+            QJsonObject missing;
+            missing[QStringLiteral("emulator")] = path;
+            missing[QStringLiteral("exists")] = false;
+            out.append(missing);
+        }
+    }
 }
 #endif
 
@@ -677,6 +717,13 @@ bool cached_launch_commands_valid(const QJsonArray& games)
                 Log::info(LOGMSG("Ignoring game index cache: cached Flatpak launch but `flatpak` CLI is missing"));
                 return false;
             }
+            // Bare `flatpak` is only valid when the CLI resolves on PATH / well-known paths.
+            if (!QFileInfo(cmd).isAbsolute()
+                && QStandardPaths::findExecutable(QStringLiteral("flatpak")).isEmpty()
+                && providers::flatpak_cli_path().isEmpty()) {
+                Log::info(LOGMSG("Ignoring game index cache: relative `flatpak` launch but CLI is missing"));
+                return false;
+            }
             if (QFileInfo(cmd).isAbsolute() && !QFileInfo(cmd).isExecutable()) {
                 Log::info(LOGMSG("Ignoring game index cache: cached Flatpak CLI missing (`%1`)").arg(cmd));
                 return false;
@@ -691,9 +738,26 @@ bool cached_launch_commands_valid(const QJsonArray& games)
             }
             continue;
         }
-        // Skip template variables like {file.path} or relative commands resolved via PATH/basedir.
-        if (cmd.contains(QLatin1Char('{')) || !QFileInfo(cmd).isAbsolute())
+        if (cmd.compare(QLatin1String("steam"), Qt::CaseInsensitive) == 0) {
+            if (QStandardPaths::findExecutable(QStringLiteral("steam")).isEmpty()) {
+                Log::info(LOGMSG("Ignoring game index cache: cached Steam launch but `steam` is missing"));
+                return false;
+            }
             continue;
+        }
+        // Template variables (ES2 {file.path}) — skip.
+        if (cmd.contains(QLatin1Char('{')))
+            continue;
+        // Relative PATH commands (no slash): require the binary to resolve.
+        if (!QFileInfo(cmd).isAbsolute()) {
+            if (!cmd.contains(QLatin1Char('/')) && !cmd.contains(QLatin1Char('\\'))
+                && QStandardPaths::findExecutable(cmd).isEmpty()) {
+                Log::info(LOGMSG("Ignoring game index cache: cached launch command not on PATH (`%1`)").arg(cmd));
+                return false;
+            }
+            // Relative with path separators needs a basedir at launch time.
+            continue;
+        }
         const QFileInfo fi(cmd);
         if (!fi.exists() || !fi.isFile() || !fi.isExecutable()) {
             Log::info(LOGMSG("Ignoring game index cache: cached launch executable missing (`%1`)").arg(cmd));

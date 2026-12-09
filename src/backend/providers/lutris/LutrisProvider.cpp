@@ -23,6 +23,7 @@
 #include "model/gaming/Game.h"
 #include "providers/ProviderUtils.h"
 #include "providers/SearchContext.h"
+#include "utils/CommandTokenizer.h"
 #include "utils/SqliteDb.h"
 #include "utils/StdHelpers.h"
 
@@ -39,32 +40,33 @@
 namespace {
 QString find_datadir()
 {
+    // Prefer a library that actually has pga.db. An empty native stub under
+    // ~/.local/share/lutris must not hide Flatpak Lutris under ~/.var/app/...
+    QStringList candidates;
     const QStringList data_roots = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
-    for (const QString& root_path : data_roots) {
-        QString lutrisdir = root_path + QLatin1String("/lutris/");
-        if (QFileInfo::exists(lutrisdir))
-            return lutrisdir;
-    }
+    for (const QString& root_path : data_roots)
+        candidates << (root_path + QLatin1String("/lutris/"));
 
 #if defined(PEGASUS_INSIDE_FLATPAK)
-    QString user_root = paths::homePath() + QLatin1String("/.local/share/lutris/");
-    if (QFileInfo::exists(user_root))
-        return user_root;
+    candidates << (paths::homePath() + QLatin1String("/.local/share/lutris/"));
 #endif
 
 #ifdef Q_OS_LINUX
     // Flatpak Lutris when Chiron runs as AppImage/native outside the sandbox.
-    const QByteArray home_env = qgetenv("HOME");
-    const QString real_home = !home_env.isEmpty()
-        ? QString::fromLocal8Bit(home_env)
-        : paths::homePath();
-    const QString flatpak_lutris = real_home
-        + QStringLiteral("/.var/app/net.lutris.Lutris/data/lutris/");
-    if (QFileInfo::exists(flatpak_lutris))
-        return flatpak_lutris;
+    candidates << (providers::real_home_path()
+        + QStringLiteral("/.var/app/net.lutris.Lutris/data/lutris/"));
 #endif
 
-    return {};
+    QString fallback_existing;
+    for (const QString& lutrisdir : candidates) {
+        if (!QFileInfo::exists(lutrisdir))
+            continue;
+        if (fallback_existing.isEmpty())
+            fallback_existing = lutrisdir;
+        if (QFileInfo::exists(lutrisdir + QLatin1String("pga.db")))
+            return lutrisdir;
+    }
+    return fallback_existing;
 }
 
 QString lutris_launch_prefix(const QString& datadir)
@@ -73,10 +75,15 @@ QString lutris_launch_prefix(const QString& datadir)
     if (datadir.contains(QStringLiteral("/.var/app/net.lutris.Lutris/"))) {
         const QString flatpak = providers::flatpak_cli_path();
         if (!flatpak.isEmpty())
-            return flatpak + QStringLiteral(" run net.lutris.Lutris");
+            return ::utils::escape_command(flatpak) + QStringLiteral(" run net.lutris.Lutris");
+        // Flatpak-only library with no host `flatpak` CLI — do not invent a
+        // dead `lutris` PATH entry that will fail at launch.
+        return {};
     }
 #endif
     Q_UNUSED(datadir);
+    if (QStandardPaths::findExecutable(QStringLiteral("lutris")).isEmpty())
+        return {};
     return QStringLiteral("lutris");
 }
 
@@ -263,7 +270,13 @@ Provider& LutrisProvider::run(SearchContext& sctx)
         game.setTitle(title);
         if (game.launchCmd().isEmpty()) {
             const QString prefix = lutris_launch_prefix(datadir);
-            game.setLaunchCmd(prefix % QLatin1String(" rungameid/") % id_str);
+            if (prefix.isEmpty()) {
+                Log::warning(display_name(), LOGMSG(
+                    "No usable Lutris launcher for `%1` (Flatpak CLI or `lutris` missing); skipping launch cmd")
+                    .arg(title));
+            } else {
+                game.setLaunchCmd(prefix % QLatin1String(" rungameid/") % id_str);
+            }
         }
 
         find_banner_for(game, slug, base_path_banners);
