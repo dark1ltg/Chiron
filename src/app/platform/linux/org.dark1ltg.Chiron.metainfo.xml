@@ -11,6 +11,12 @@
   </description>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.13" date="2026-12-09">
+      <description>
+        <p>Bundled community themes in the AppImage, safer Heroic/Dark1HGL close and watchdog (no more Legendary.exe false kills; Ren'Py and Electron games count correctly), Steam/Lutris/GOG/ES2 launch and cache polish, and no NoGames flash on library reload.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.13</url>
+    </release>
     <release version="0.2.12" date="2026-12-08">
       <description>
         <p>GOG / Heroic / Dark1HGL and AppImage launch hardening: Flatpak launches leave native Dark1HGL alone, busy Heroic locks abort cleanly, stuck headless helpers are closed, AppImage PATH sanitization is tighter, Flatpak discovery works without the CLI, and GOG library identity/DLC naming is more reliable.</p>
