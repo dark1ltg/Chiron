@@ -4,9 +4,13 @@ All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
 
+## [0.2.13] — 2026-12-09
+
+Bundled community themes in the AppImage, plus Heroic/Dark1HGL, Steam/Lutris/GOG/ES2, and scan polish on top of 0.2.12.
+
 ### Added
 
-- Curated community themes under `share/chiron/themes/` (will ship in the next AppImage build; available now from source/`main`)
+- Curated community themes under `share/chiron/themes/` (shipped in the AppImage)
 - `src/themes/THIRD_PARTY_NOTICES.md` for bundled theme attribution
 
 ### Fixed

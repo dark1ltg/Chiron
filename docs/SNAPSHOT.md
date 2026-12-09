@@ -1,4 +1,4 @@
-# Chiron v0.2.12 snapshot
+# Chiron v0.2.13 snapshot
 
 Source: https://github.com/dark1ltg/Chiron
 Synced from `main` for tools that cannot fetch live GitHub pages.
@@ -11,7 +11,7 @@ Synced from `main` for tools that cannot fetch live GitHub pages.
 
 Chiron brings your emulators, Steam games, Lutris games, and GOG collection together in a single couch-friendly launcher for Linux. Pick up a controller, scroll through your library, and play. No juggling launchers, no hunting for install folders.
 
-**Current release: 0.2.12** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
+**Current release: 0.2.13** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
 
 ## Screenshots
 
@@ -54,7 +54,7 @@ providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 
 ### Themes
 
-Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). They are on `main` and will be inside the **next** AppImage release; until then, build from source or wait for that release. Pick them under **Settings → Theme**.
+Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). Pick them under **Settings → Theme**.
 
 You can still add more:
 
@@ -83,7 +83,7 @@ ctest --test-dir build --output-on-failure
 To build the AppImage yourself:
 
 ```sh
-VERSION=0.2.12 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.12-x86_64.AppImage
+VERSION=0.2.13 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.13-x86_64.AppImage
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
@@ -102,9 +102,13 @@ All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
 
+## [0.2.13] — 2026-12-09
+
+Bundled community themes in the AppImage, plus Heroic/Dark1HGL, Steam/Lutris/GOG/ES2, and scan polish on top of 0.2.12.
+
 ### Added
 
-- Curated community themes under `share/chiron/themes/` (will ship in the next AppImage build; available now from source/`main`)
+- Curated community themes under `share/chiron/themes/` (shipped in the AppImage)
 - `src/themes/THIRD_PARTY_NOTICES.md` for bundled theme attribution
 
 ### Fixed
@@ -112,8 +116,30 @@ All notable changes to **Chiron** are documented here.
 - **Theme selection survives AppImage remounts**: settings store a stable `share/chiron/themes/<name>/` key (and still accept old absolute mount paths by folder name) instead of a transient `/tmp/.mount_…` path
 - **Bundled themes visible without `cmake --install`**: themes are mirrored into `build/share/chiron` and discovered by walking up from the binary
 - **Duplicate theme folders**: same folder name is deduped; a user copy under the writable config dir wins over the bundled copy
+- **`~/.local/share/chiron/themes` is no longer treated as install/AppImage share**: AppData overrides keep priority and their real path in settings
+- **Build-tree theme sync is build-time**: bundled themes re-copy on `cmake --build` when sources change (not configure-only)
+- **PlayHub**: drop unused `QtQuick.Particles` import
+- **Headless Heroic watchdog**: Electron/CEF games count as the running game; post-game cloud save-sync/downloads block force-close; abort cleans store-runner children
+- **Pre-launch Heroic close**: leave the profile alone when a game is still running (native + Flatpak)
+- **Legendary `sync-saves`**: treated as cloud save sync (same as gogdl `save-sync`)
+- **Watchdog 120s budget**: restarts after cloud sync so long pre-launch syncs do not abort before the game starts
+- **Electron games under `~/Games/Heroic/`**: no longer misclassified as Heroic helpers; ignore bash/wineboot/python store wrappers
+- **GOG launch routing**: Dark1HGL roots ignore stock `launch_helper`; prefer Dark1HGL (with `--user-data-dir`) over forcing stock Heroic for `~/.config/heroic`
+- **Flatpak CLI**: resolve `/usr/bin/flatpak` when AppImage PATH is stripped; Lutris Flatpak library indexed; Lutris binary presence fingerprinted in the game-index cache
 - **9999999-in-1 Polystation**: Linux case-correct `select.wav` reference; picker name no longer ends in `-dev`
 - Reprise packaging no longer installs its `tools/` helper scripts into the AppImage/data dir
+- **Store-helper matching**: exact basename/token checks so games like `Legendary.exe` are not SIGKILL'd as Legendary CLI helpers
+- **Flatpak Heroic close**: refuse `flatpak kill` when PIDs are unavailable; use absolute Flatpak CLI for ps/kill
+- **Busy Heroic launch**: never emit `PROCESS_STARTED` / enable TerminalKbd when the session lock is still held
+- **Heroic watchdog**: cap transfer wait at 10 minutes; bound non-`--no-gui` waits; kill store-runner children on fallback SIGKILL paths
+- **Ren'Py / Python games**: count as the running game (only python+store-CLI wrappers are ignored)
+- **Heroic Electron helpers**: detect via `--user-data-dir` / profile path even when argv0 is `electron`
+- **Scan NoGames flash**: set `scanner.running` before clearing the library
+- **Lutris**: prefer the datadir that has `pga.db`; refuse dead `lutris`/`flatpak` launch prefixes; escape Flatpak CLI paths
+- **Steam**: use real `$HOME` for `~/.steam/steam`; escape Flatpak CLI; skip bare `steam` when not on PATH
+- **Game-index cache v9**: fingerprint Flatpak CLI path + ES2 emulator binaries; validate cached `steam` / relative PATH launch commands
+- **ES2**: expand `~` in `installdir`
+- **GOG**: warn when Flatpak Heroic games are skipped for a missing CLI; keep multiple usable installs of the same product id
 
 ## [0.2.12] — 2026-12-08
 

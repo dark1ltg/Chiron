@@ -4,7 +4,7 @@
 
 Chiron brings your emulators, Steam games, Lutris games, and GOG collection together in a single couch-friendly launcher for Linux. Pick up a controller, scroll through your library, and play. No juggling launchers, no hunting for install folders.
 
-**Current release: 0.2.12** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
+**Current release: 0.2.13** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
 
 ## Screenshots
 
@@ -47,7 +47,7 @@ providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 
 ### Themes
 
-Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). They are on `main` and will be inside the **next** AppImage release; until then, build from source or wait for that release. Pick them under **Settings → Theme**.
+Chiron ships the default **Pegasus Grid** theme plus a curated set of community themes (Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation). Pick them under **Settings → Theme**.
 
 You can still add more:
 
@@ -76,7 +76,7 @@ ctest --test-dir build --output-on-failure
 To build the AppImage yourself:
 
 ```sh
-VERSION=0.2.12 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.12-x86_64.AppImage
+VERSION=0.2.13 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.13-x86_64.AppImage
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
