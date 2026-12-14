@@ -1,31 +1,32 @@
-## Chiron 0.2.15
+## Chiron 0.2.16
 
-Heroic and Dark1HGL games that were added by hand now show up in the GOG collection. The AppImage and source archive are the current build.
+Hand-imported Heroic and Dark1HGL games are listed from the executable path stored on that record. The AppImage and source archive are the current build.
 
 ### What’s new
 
-- **Sideloaded games.** Manually imported and externally installed Heroic or Dark1HGL games are listed under GOG, including browser games and launch-URL games.
-- **Drives and Proton.** A sideloaded game stays in the library when its drive is unplugged, and launch still goes through the same Heroic or Dark1HGL helper, Proton prefix, and runner rules as other GOG installs.
+- **Executable path.** Chiron uses the executable Heroic or Dark1HGL stored for a hand-imported game. The game folder is the folder that contains that executable. The GamesConfig target executable is not used in its place.
+- **Missing helper.** A Heroic, Dark1HGL, or Flatpak Heroic library is still listed when that helper is missing. Launch needs the helper. A Dark1HGL library is not launched with stock Heroic.
+- **Version.** The version shown in the menu comes from the `VERSION` file, including source-archive builds.
 
 ### What’s fixed
 
-- **Launch sessions.** A browser sideload stays open until its window closes. A launch-URL sideload waits for the game it started, and a later launch leaves an already-open browser game running.
-- **Favorites and play time.** If a sideload is the same install as a GOG game, the GOG entry is kept and the sideload’s favorite and play time stay with it. The library cache keeps the old sideload identity so that history still resolves after a cache restore.
-- **Documentation.** README, the snapshot, release notes, and the AppStream description now match the sideload import, drive, Proton, and launch-session behavior in this build.
+- **Duplicates.** Two hand-imported records are one game when they point at the same executable. A shared folder alone does not merge two games, and a launch path that is itself a folder does not hide another game whose executable only lives inside that folder.
+- **Shared sideload id.** If both launchers store the same sideload id with different executables, Chiron keeps one library entry and does not use the other path to hide a separate game.
+- **Cache.** The library cache schema was raised so an older duplicate listing is rebuilt on the next start.
 
 ### Downloads
 
-- **Linux x86_64 AppImage**: `Chiron-0.2.15-x86_64.AppImage`
+- **Linux x86_64 AppImage**: `Chiron-0.2.16-x86_64.AppImage`
 
 ```sh
-chmod +x Chiron-0.2.15-x86_64.AppImage
-./Chiron-0.2.15-x86_64.AppImage
+chmod +x Chiron-0.2.16-x86_64.AppImage
+./Chiron-0.2.16-x86_64.AppImage
 ```
 
-- **Full source archive (with submodules)**: `Chiron-0.2.15-source.tar.gz`
+- **Full source archive (with submodules)**: `Chiron-0.2.16-source.tar.gz`
 
 ```sh
-tar xzf Chiron-0.2.15-source.tar.gz
-cd Chiron-0.2.15
+tar xzf Chiron-0.2.16-source.tar.gz
+cd Chiron-0.2.16
 cmake -B build && cmake --build build
 ```

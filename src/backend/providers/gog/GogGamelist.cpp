@@ -127,7 +127,6 @@ void remember_sideload_alias(
 
 struct SideloadPathKeys {
     QStringList exe_keys;
-    QStringList dir_targets;
 };
 
 bool path_is_inside_dir(const QString& path_key, const QString& dir_key)
@@ -139,9 +138,9 @@ bool path_is_inside_dir(const QString& path_key, const QString& dir_key)
 
 void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
 {
-    // Same executable path means the same Heroic/Dark1HGL import. The folder is
-    // the directory of that executable. A shared folder alone is not enough,
-    // because two different games can live in one folder.
+    // Same executable path means the same Heroic/Dark1HGL import.
+    // A folder, or a directory used as the launch path, is not enough to merge
+    // another game whose executable only lives inside that folder.
     // Launch-URL entries with no local executable use a placeholder, not a path.
     if (entry.exe.isEmpty() || !QFileInfo(entry.exe).isAbsolute())
         return;
@@ -150,8 +149,6 @@ void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
         return;
     if (!keys.exe_keys.contains(exe_key))
         keys.exe_keys.append(exe_key);
-    if (QFileInfo(entry.exe).isDir() && !keys.dir_targets.contains(exe_key))
-        keys.dir_targets.append(exe_key);
 }
 
 bool sideload_keys_overlap(const SideloadPathKeys& left, const SideloadPathKeys& right)
@@ -159,18 +156,6 @@ bool sideload_keys_overlap(const SideloadPathKeys& left, const SideloadPathKeys&
     for (const QString& exe_key : left.exe_keys) {
         if (right.exe_keys.contains(exe_key))
             return true;
-    }
-    for (const QString& dir_key : left.dir_targets) {
-        for (const QString& exe_key : right.exe_keys) {
-            if (path_is_inside_dir(exe_key, dir_key))
-                return true;
-        }
-    }
-    for (const QString& dir_key : right.dir_targets) {
-        for (const QString& exe_key : left.exe_keys) {
-            if (path_is_inside_dir(exe_key, dir_key))
-                return true;
-        }
     }
     return false;
 }
@@ -180,10 +165,6 @@ void absorb_sideload_path_keys(SideloadPathKeys& into, const SideloadPathKeys& f
     for (const QString& exe_key : from.exe_keys) {
         if (!into.exe_keys.contains(exe_key))
             into.exe_keys.append(exe_key);
-    }
-    for (const QString& dir_key : from.dir_targets) {
-        if (!into.dir_targets.contains(dir_key))
-            into.dir_targets.append(dir_key);
     }
 }
 
@@ -649,7 +630,7 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
             "Dark1HGL/Heroic AppImage not found in ~/, ~/Applications, ~/AppImages, ~/Games, ~/Downloads, "
             "~/Desktop, ~/.local/bin, ~/bin, or /opt (look for Heroic-*-gog.*.AppImage). "
             "Set providers.gog.launch_helper to your Dark1HGL AppImage path. "
-            "Skipping Heroic and Dark1HGL import."));
+            "Library entries are still imported; launch needs that helper."));
     }
 
     return out;
@@ -689,7 +670,7 @@ QString launch_prefix_for_root(
         Log::warning(log_tag, LOGMSG(
             "Found Dark1HGL games under `%1` but no Dark1HGL binary/AppImage was detected; "
             "refusing to launch them with stock Heroic (which would report them as not installed). "
-            "Set providers.gog.launch_helper to your Dark1HGL AppImage path.").arg(root));
+            "The library is still imported. Set providers.gog.launch_helper to your Dark1HGL AppImage path.").arg(root));
         return {};
     }
 
@@ -983,8 +964,6 @@ void append_heroic_entries(
     const QString& log_tag)
 {
     const HeroicLaunchers launchers = find_heroic_launchers(options, log_tag);
-    if (launchers.empty())
-        return;
 
     const QStringList roots = heroic_config_roots();
     bool dark1hgl_root_has_games = false;
@@ -1007,15 +986,30 @@ void append_heroic_entries(
         if (installed.isEmpty() && sideloads.isEmpty())
             continue;
 
-        const QString launch_prefix = launch_prefix_for_root(launchers, root, dark1hgl_root_has_games, log_tag);
+        QString launch_prefix = launch_prefix_for_root(launchers, root, dark1hgl_root_has_games, log_tag);
         if (launch_prefix.isEmpty()) {
+            // Keep the library even when the helper binary is missing. The
+            // configured executable path is still the one Chiron should list.
+            // Launch uses the helper name and fails until that helper is present.
             if (is_flatpak_heroic_root(root)) {
+                launch_prefix = QStringLiteral("flatpak run ") % HEROIC_FLATPAK_PKG;
                 Log::warning(log_tag, LOGMSG(
                     "Found Flatpak Heroic games under `%1`, but the host `flatpak` CLI "
-                    "is missing; skipping those titles until Flatpak is available.")
+                    "is missing. Importing those titles; launch needs Flatpak.")
+                    .arg(root));
+            } else if (is_dark1hgl_config_root(root)) {
+                launch_prefix = QStringLiteral("dark1hgl");
+                Log::warning(log_tag, LOGMSG(
+                    "Found Dark1HGL games under `%1`, but no Dark1HGL helper was detected. "
+                    "Importing those titles; launch needs Dark1HGL.")
+                    .arg(root));
+            } else {
+                launch_prefix = QStringLiteral("heroic");
+                Log::warning(log_tag, LOGMSG(
+                    "Found Heroic games under `%1`, but no Heroic helper was detected. "
+                    "Importing those titles; launch needs Heroic.")
                     .arg(root));
             }
-            continue;
         }
 
         if (!installed.isEmpty() && !QFileInfo::exists(root + QStringLiteral("/gog_store/config.json"))) {
@@ -1218,18 +1212,30 @@ void collapse_sideload_entries(
             continue;
         }
         GogEntry& existing = out[it->second];
-        add_sideload_path_keys(out_keys[it->second], entry);
+        SideloadPathKeys incoming_keys;
+        add_sideload_path_keys(incoming_keys, entry);
+        // A shared sideload id is one library row. If the two launchers point
+        // that id at different executables, keep the chosen copy's path only.
+        // The other path must not swallow a separate game that uses it.
+        const bool same_path = sideload_keys_overlap(out_keys[it->second], incoming_keys)
+            || (out_keys[it->second].exe_keys.isEmpty() && incoming_keys.exe_keys.isEmpty());
         const bool entry_ok = QFileInfo(entry.exe).isAbsolute() && QFileInfo::exists(entry.exe);
         const bool existing_ok = QFileInfo(existing.exe).isAbsolute() && QFileInfo::exists(existing.exe);
-        if (entry_ok && !existing_ok)
+        if (entry_ok && !existing_ok) {
             existing = std::move(entry);
+            if (same_path)
+                absorb_sideload_path_keys(out_keys[it->second], incoming_keys);
+            else
+                out_keys[it->second] = std::move(incoming_keys);
+        } else if (same_path) {
+            absorb_sideload_path_keys(out_keys[it->second], incoming_keys);
+        }
     }
 
     // The same hand-imported game can be added twice, or once in each launcher,
     // under different sideload ids. Keep one copy when both records were given
-    // the same launch target, and remember the dropped id.
-    // Path keys from every merged copy stay with the kept game so a later copy
-    // still matches through a copy that was already folded in.
+    // the same executable path, and remember the dropped id.
+    // A directory launch path does not match a different executable inside it.
     std::vector<GogEntry> merged;
     std::vector<SideloadPathKeys> merged_keys;
     merged.reserve(out.size());

@@ -54,7 +54,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 15;
+constexpr int CACHE_SCHEMA_VERSION = 16;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {

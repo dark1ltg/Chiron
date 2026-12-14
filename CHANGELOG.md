@@ -4,6 +4,23 @@ All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
 
+## [0.2.16] — 2026-12-13
+
+Hand-imported Heroic and Dark1HGL games are listed from the executable path stored on that record.
+
+### Changed
+
+- The game folder for a hand-imported game is the folder of the absolute executable Heroic or Dark1HGL points at. A relative path is not treated as a folder under Chiron’s working directory.
+- Two hand-imported records collapse only when they point at the same executable. A shared folder, or a launch path that is itself a folder, does not hide another game whose executable only lives inside that folder.
+- If the same sideload id is stored in both launchers with different executables, one library entry is kept and the other path is not used to hide a separate game.
+- A Heroic, Dark1HGL, or Flatpak Heroic library is still listed when that launcher’s helper is missing. Launch needs the helper. A Dark1HGL library is still not launched with stock Heroic.
+- The app version shown in the menu comes from the `VERSION` file, including source-archive builds.
+
+### Fixed
+
+- Duplicate hand-imported games that point at the same executable are listed once, including copies added in both launchers.
+- The library cache schema was raised so an older duplicate listing is rebuilt on the next start.
+
 ## [0.2.15] — 2026-12-13
 
 Heroic and Dark1HGL games added by hand are imported into the GOG collection.

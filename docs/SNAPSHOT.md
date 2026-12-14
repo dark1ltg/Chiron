@@ -1,4 +1,4 @@
-# Chiron v0.2.15 snapshot
+# Chiron v0.2.16 snapshot
 
 Source: https://github.com/dark1ltg/Chiron
 Synced from `main` for tools that cannot fetch live GitHub pages.
@@ -11,7 +11,7 @@ Synced from `main` for tools that cannot fetch live GitHub pages.
 
 Chiron brings your emulators, Steam games, Lutris games, and GOG collection together in a single couch-friendly launcher for Linux. Pick up a controller, scroll through your library, and play. No juggling launchers, no hunting for install folders.
 
-**Current release: 0.2.15** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
+**Current release: 0.2.16** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
 
 ## Screenshots
 
@@ -34,8 +34,8 @@ Chiron brings your emulators, Steam games, Lutris games, and GOG collection toge
 ## Get started
 
 ```sh
-chmod +x Chiron-0.2.15-x86_64.AppImage
-./Chiron-0.2.15-x86_64.AppImage
+chmod +x Chiron-0.2.16-x86_64.AppImage
+./Chiron-0.2.16-x86_64.AppImage
 ```
 
 Grab the latest AppImage (and the matching full source archive) from [Releases](https://github.com/dark1ltg/Chiron/releases/latest).
@@ -45,7 +45,9 @@ Grab the latest AppImage (and the matching full source archive) from [Releases](
 
 ### GOG settings
 
-Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available). Games imported by hand into Heroic or Dark1HGL are read from that profile’s `sideload_apps/library.json`, listed in the GOG collection, and launched through the same helper. Those games can live on any drive, including an external drive. If that drive is unplugged, the game stays in the library and its favorite and play time are kept until the drive comes back.
+Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically, including Flatpak Heroic. A Flatpak Heroic library is still listed when the host `flatpak` command is missing; launch needs that command. Games imported by hand into Heroic or Dark1HGL are read from that profile’s `sideload_apps/library.json`. Chiron uses the executable path stored on that record, and the game folder is the folder that contains that executable. The GamesConfig target executable is not used in its place. Those games are listed in the GOG collection and launched through the same helper. They can live on any drive, including an external drive. If that drive is unplugged, the game stays in the library and its favorite and play time are kept until the drive comes back.
+
+Two hand-imported records are one game when they point at the same executable. A shared folder alone does not merge two games, and a launch path that is itself a folder does not absorb another game whose executable only lives inside that folder. If the same sideload id is stored in both launchers with different executables, Chiron keeps one library entry and does not treat the other path as that same game. A hand-imported executable that sits inside a GOG install already in the library is listed as that GOG game. A hand-imported library is still listed when the Heroic or Dark1HGL helper is missing; launch needs that helper. A Dark1HGL library is not launched with stock Heroic.
 
 Launch of a sideloaded game uses the same helper, Proton prefix, and runner rules as other GOG installs from that profile. A browser game stays in the Chiron session until its browser window closes. A launch-URL game is handed off by the helper, and Chiron stays in that session until the program the launch started exits.
 
@@ -109,7 +111,7 @@ ctest --test-dir build --output-on-failure
 To build the AppImage yourself:
 
 ```sh
-VERSION=0.2.15 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.15-x86_64.AppImage
+VERSION=0.2.16 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.16-x86_64.AppImage
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
@@ -129,6 +131,23 @@ UI translations live in the `lang/` git submodule (upstream Pegasus locale sourc
 All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
+
+## [0.2.16] — 2026-12-13
+
+Hand-imported Heroic and Dark1HGL games are listed from the executable path stored on that record.
+
+### Changed
+
+- The game folder for a hand-imported game is the folder of the absolute executable Heroic or Dark1HGL points at. A relative path is not treated as a folder under Chiron’s working directory.
+- Two hand-imported records collapse only when they point at the same executable. A shared folder, or a launch path that is itself a folder, does not hide another game whose executable only lives inside that folder.
+- If the same sideload id is stored in both launchers with different executables, one library entry is kept and the other path is not used to hide a separate game.
+- A Heroic, Dark1HGL, or Flatpak Heroic library is still listed when that launcher’s helper is missing. Launch needs the helper. A Dark1HGL library is still not launched with stock Heroic.
+- The app version shown in the menu comes from the `VERSION` file, including source-archive builds.
+
+### Fixed
+
+- Duplicate hand-imported games that point at the same executable are listed once, including copies added in both launchers.
+- The library cache schema was raised so an older duplicate listing is rebuilt on the next start.
 
 ## [0.2.15] — 2026-12-13
 
