@@ -54,7 +54,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 9;
+constexpr int CACHE_SCHEMA_VERSION = 10;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -888,7 +888,8 @@ QJsonObject collection_to_json(const model::Collection& collection)
 QJsonObject game_to_json(
     const providers::SearchContext& sctx,
     const model::Game& game,
-    const HashMap<const model::GameFile*, QStringList>& aliases_by_file)
+    const HashMap<const model::GameFile*, QStringList>& aliases_by_file,
+    const HashMap<const model::GameFile*, QStringList>& uri_aliases_by_file)
 {
     QJsonObject obj;
     obj[QStringLiteral("title")] = game.title();
@@ -936,6 +937,9 @@ QJsonObject game_to_json(
             const auto alias_it = aliases_by_file.find(file);
             if (alias_it != aliases_by_file.cend() && !alias_it->second.isEmpty())
                 add_non_empty_array(file_obj, QStringLiteral("aliases"), string_list_to_json(alias_it->second));
+            const auto uri_alias_it = uri_aliases_by_file.find(file);
+            if (uri_alias_it != uri_aliases_by_file.cend() && !uri_alias_it->second.isEmpty())
+                add_non_empty_array(file_obj, QStringLiteral("uri_aliases"), string_list_to_json(uri_alias_it->second));
             if (const auto* const stats = sctx.cached_playstats_for(file)) {
                 if (stats->play_count > 0)
                     file_obj[QStringLiteral("provider_play_count")] = stats->play_count;
@@ -1164,6 +1168,11 @@ bool GameDataCache::load(
                     if (!alias.isEmpty())
                         sctx.game_add_filepath_alias(*game_file, alias);
                 }
+                const QStringList uri_aliases = json_to_string_list(file_obj.value(QStringLiteral("uri_aliases")));
+                for (const QString& uri_alias : uri_aliases) {
+                    if (!uri_alias.isEmpty())
+                        sctx.game_add_uri_alias(*game_file, uri_alias);
+                }
 
                 const int prov_play_count = file_obj.value(QStringLiteral("provider_play_count")).toInt(0);
                 const qint64 prov_play_time = static_cast<qint64>(file_obj.value(QStringLiteral("provider_play_time")).toDouble(0.0));
@@ -1236,10 +1245,25 @@ void GameDataCache::save(
         pair.second.sort();
     }
 
+    HashMap<const model::GameFile*, QStringList> uri_aliases_by_file;
+    for (const auto& entry : sctx.current_uri_to_entry_map()) {
+        const model::GameFile* const file = entry.second;
+        if (!file || live_files.count(file) == 0)
+            continue;
+        const QString& alias_uri = entry.first;
+        if (alias_uri.isEmpty() || alias_uri == file->uri())
+            continue;
+        uri_aliases_by_file[file].append(alias_uri);
+    }
+    for (auto& pair : uri_aliases_by_file) {
+        pair.second.removeDuplicates();
+        pair.second.sort();
+    }
+
     QJsonArray game_array;
     for (const model::Game* game : games) {
         if (game)
-            game_array.append(game_to_json(sctx, *game, aliases_by_file));
+            game_array.append(game_to_json(sctx, *game, aliases_by_file, uri_aliases_by_file));
     }
     add_non_empty_array(root, QStringLiteral("games"), game_array);
 

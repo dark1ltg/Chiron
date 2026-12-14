@@ -88,7 +88,9 @@ public:
     void record_cached_playstats(const model::GameFile&, int play_count, qint64 play_time, const QDateTime& last_played);
     const CachedPlayStats* cached_playstats_for(const model::GameFile*) const;
 
+    void game_add_uri_alias(model::GameFile&, QString);
     const HashMap<QString, model::GameFile*>& current_filepath_to_entry_map() const { return m_filepath_to_gamefile; }
+    const HashMap<QString, model::GameFile*>& current_uri_to_entry_map() const { return m_uri_to_gamefile; }
     std::pair<std::vector<model::Collection*>, std::vector<model::Game*>> finalize(QObject* const parent = nullptr);
 
 signals:

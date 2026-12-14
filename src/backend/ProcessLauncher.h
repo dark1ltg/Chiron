@@ -103,6 +103,8 @@ private:
     bool m_heroic_abort_triggered = false;
     bool m_launch_preparing = false;
     std::vector<qint64> m_launch_baseline_pids;
+    bool m_launch_url_subreaper = false;
+    int m_launch_url_subreaper_prev = 0;
 
     void drainHeroicOutput(bool flush_remaining = false);
     void abortStuckHeroicProcess();

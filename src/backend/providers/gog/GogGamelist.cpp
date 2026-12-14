@@ -89,6 +89,22 @@ bool invalid_entry(const GogEntry& entry)
     return !QFileInfo::exists(entry.exe);
 }
 
+QString canonical_dir_key(const QString& dir_path)
+{
+    if (dir_path.isEmpty())
+        return {};
+    const QFileInfo fi(dir_path);
+    const QString canonical = fi.exists() ? fi.canonicalFilePath() : QString();
+    return canonical.isEmpty() ? QDir::cleanPath(dir_path) : canonical;
+}
+
+struct SideloadHistoryAlias {
+    QString sideload_uri;
+    QString kept_id;
+    QString kept_exe;
+    QString kept_install_dir;
+};
+
 #ifdef Q_OS_LINUX
 constexpr QLatin1String HEROIC_FLATPAK_PKG("com.heroicgameslauncher.hgl");
 
@@ -1092,15 +1108,6 @@ void append_heroic_entries(
     }
 }
 
-QString canonical_dir_key(const QString& dir_path)
-{
-    if (dir_path.isEmpty())
-        return {};
-    const QFileInfo fi(dir_path);
-    const QString canonical = fi.exists() ? fi.canonicalFilePath() : QString();
-    return canonical.isEmpty() ? QDir::cleanPath(dir_path) : canonical;
-}
-
 void collapse_sideload_entries(std::vector<GogEntry>& entries)
 {
     // One library game per sideload id. Dark1HGL is scanned first, so it keeps
@@ -1128,34 +1135,83 @@ void collapse_sideload_entries(std::vector<GogEntry>& entries)
     entries = std::move(out);
 }
 
-void drop_sideloads_already_listed(std::vector<GogEntry>& entries)
+bool sideload_matches_gog_dir(const GogEntry& sideload, const QString& gog_dir)
+{
+    if (gog_dir.isEmpty())
+        return false;
+    const QString dir_key = canonical_dir_key(sideload.install_dir);
+    if (!dir_key.isEmpty() && dir_key == gog_dir)
+        return true;
+    const QString exe_key = sideload.exe.isEmpty() ? QString() : QDir::cleanPath(sideload.exe);
+    return !exe_key.isEmpty()
+        && (exe_key == gog_dir || exe_key.startsWith(gog_dir + QLatin1Char('/')));
+}
+
+void drop_sideloads_already_listed(
+    std::vector<GogEntry>& entries,
+    std::vector<SideloadHistoryAlias>& history_aliases)
 {
     // A sideload of a folder Chiron already lists as a GOG install is the same
     // game. Keep the native or Heroic GOG entry and drop the duplicate sideload.
-    std::vector<QString> gog_dirs;
+    // Remember the sideload URI so favorites and play time stay on the kept game.
+    struct KeptGog {
+        QString dir_key;
+        QString id;
+        QString exe;
+        QString install_dir;
+    };
+    std::vector<KeptGog> kept;
     for (const GogEntry& entry : entries) {
         if (entry.sideload || entry.install_dir.isEmpty())
             continue;
         const QString key = canonical_dir_key(entry.install_dir);
         if (!key.isEmpty())
-            gog_dirs.push_back(key);
+            kept.push_back({ key, entry.id, entry.exe, entry.install_dir });
     }
 
-    entries.erase(std::remove_if(entries.begin(), entries.end(), [&gog_dirs](const GogEntry& entry) {
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const GogEntry& entry) {
         if (!entry.sideload)
             return false;
-        const QString dir_key = canonical_dir_key(entry.install_dir);
-        const QString exe_key = entry.exe.isEmpty() ? QString() : QDir::cleanPath(entry.exe);
-        for (const QString& gog_dir : gog_dirs) {
-            if (!dir_key.isEmpty() && dir_key == gog_dir)
-                return true;
-            if (!exe_key.isEmpty()
-                && (exe_key == gog_dir || exe_key.startsWith(gog_dir + QLatin1Char('/')))) {
-                return true;
+        for (const KeptGog& gog : kept) {
+            if (!sideload_matches_gog_dir(entry, gog.dir_key))
+                continue;
+            if (!entry.id.isEmpty()) {
+                history_aliases.push_back({
+                    QLatin1String("gog:") % entry.id,
+                    gog.id,
+                    gog.exe,
+                    gog.install_dir,
+                });
             }
+            return true;
         }
         return false;
     }), entries.end());
+}
+
+void retarget_sideload_history_aliases(
+    const std::vector<GogEntry>& entries,
+    std::vector<SideloadHistoryAlias>& history_aliases)
+{
+    // Dedupe can replace the matched GOG copy with another copy of the same install.
+    for (SideloadHistoryAlias& alias : history_aliases) {
+        const QString alias_dir = canonical_dir_key(alias.kept_install_dir);
+        for (const GogEntry& entry : entries) {
+            if (entry.sideload)
+                continue;
+            const QString dir_key = canonical_dir_key(entry.install_dir);
+            const bool same_dir = !alias_dir.isEmpty() && dir_key == alias_dir;
+            const bool same_exe = !alias.kept_exe.isEmpty()
+                && !entry.exe.isEmpty()
+                && QDir::cleanPath(entry.exe) == QDir::cleanPath(alias.kept_exe);
+            if (!same_dir && !same_exe)
+                continue;
+            alias.kept_id = entry.id;
+            alias.kept_exe = entry.exe;
+            alias.kept_install_dir = entry.install_dir;
+            break;
+        }
+    }
 }
 
 void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
@@ -1257,7 +1313,8 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
 
 std::vector<GogEntry> find_game_entries(
     const HashMap<QString, std::vector<QString>>& options,
-    const QString& log_tag)
+    const QString& log_tag,
+    std::vector<SideloadHistoryAlias>* history_aliases = nullptr)
 {
     std::vector<GogEntry> entries;
 
@@ -1361,8 +1418,12 @@ std::vector<GogEntry> find_game_entries(
 
     append_heroic_entries(entries, options, log_tag);
     collapse_sideload_entries(entries);
-    drop_sideloads_already_listed(entries);
+    std::vector<SideloadHistoryAlias> dropped_aliases;
+    drop_sideloads_already_listed(entries, dropped_aliases);
     dedupe_entries_by_gog_id(entries);
+    retarget_sideload_history_aliases(entries, dropped_aliases);
+    if (history_aliases)
+        *history_aliases = std::move(dropped_aliases);
 #else
     Q_UNUSED(log_tag);
 #endif
@@ -1372,10 +1433,32 @@ std::vector<GogEntry> find_game_entries(
     return entries;
 }
 
+void apply_sideload_history_aliases(
+    const GogEntry& gogentry,
+    model::GameFile* file_ptr,
+    const std::vector<SideloadHistoryAlias>& history_aliases,
+    providers::SearchContext& sctx)
+{
+    if (!file_ptr)
+        return;
+    const QString exe_key = gogentry.exe.isEmpty() ? QString() : QDir::cleanPath(gogentry.exe);
+    const QString dir_key = canonical_dir_key(gogentry.install_dir);
+    for (const SideloadHistoryAlias& alias : history_aliases) {
+        const bool same_id = !alias.kept_id.isEmpty() && alias.kept_id == gogentry.id;
+        const bool same_exe = !exe_key.isEmpty()
+            && !alias.kept_exe.isEmpty()
+            && QDir::cleanPath(alias.kept_exe) == exe_key;
+        const bool same_dir = !dir_key.isEmpty() && canonical_dir_key(alias.kept_install_dir) == dir_key;
+        if (same_id || same_exe || same_dir)
+            sctx.game_add_uri_alias(*file_ptr, alias.sideload_uri);
+    }
+}
+
 HashMap<QString, model::Game*> register_game_entries(
     const std::vector<GogEntry>& gogentries,
     model::Collection& collection,
-    providers::SearchContext& sctx)
+    providers::SearchContext& sctx,
+    const std::vector<SideloadHistoryAlias>& history_aliases)
 {
     // NOTE: Games without known GOG ID will be present in SCTX, but not in this output map
     HashMap<QString, model::Game*> gogid_map;
@@ -1406,16 +1489,22 @@ HashMap<QString, model::Game*> register_game_entries(
                 if (!gogentry.install_dir.isEmpty())
                     sctx.game_add_filepath_alias(*file_ptr, ::clean_abs_path(QFileInfo(gogentry.install_dir)));
             }
+            if (!gogentry.sideload)
+                apply_sideload_history_aliases(gogentry, file_ptr, history_aliases, sctx);
         } else {
             QFileInfo finfo(gogentry.exe);
             QString path = ::clean_abs_path(finfo);
             game_ptr = sctx.game_by_filepath(path);
+            model::GameFile* file_ptr = nullptr;
             if (!game_ptr) {
                 game_ptr = sctx.create_game_for(collection);
-                sctx.game_add_filepath(*game_ptr, std::move(path));
+                file_ptr = sctx.game_add_filepath(*game_ptr, std::move(path));
             } else {
                 sctx.game_add_to(*game_ptr, collection);
+                file_ptr = sctx.gamefile_by_filepath(path);
             }
+            if (!gogentry.sideload)
+                apply_sideload_history_aliases(gogentry, file_ptr, history_aliases, sctx);
         }
 
         (*game_ptr)
@@ -1457,10 +1546,11 @@ HashMap<QString, model::Game*> Gamelist::find(
     model::Collection& collection,
     providers::SearchContext& sctx) const
 {
-    const std::vector<GogEntry> gogentries = find_game_entries(options, m_log_tag);
+    std::vector<SideloadHistoryAlias> history_aliases;
+    const std::vector<GogEntry> gogentries = find_game_entries(options, m_log_tag, &history_aliases);
     Log::info(m_log_tag, LOGMSG("%1 games found").arg(QString::number(gogentries.size())));
 
-    return register_game_entries(gogentries, collection, sctx);
+    return register_game_entries(gogentries, collection, sctx, history_aliases);
 }
 
 } // namespace steam

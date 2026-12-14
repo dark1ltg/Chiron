@@ -33,6 +33,7 @@
 #endif
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -55,6 +56,8 @@
 #include <csignal>
 #include <cstdio>
 #include <deque>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <unistd.h>
@@ -353,6 +356,153 @@ bool heroic_has_game_like_descendant(qint64 parent_pid)
     return false;
 }
 
+QString read_proc_env_value(qint64 pid, const QByteArray& key)
+{
+    QFile env_file(QStringLiteral("/proc/%1/environ").arg(pid));
+    if (!env_file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray raw = env_file.readAll();
+    int start = 0;
+    while (start < raw.size()) {
+        int nul = raw.indexOf('\0', start);
+        if (nul < 0)
+            nul = raw.size();
+        const QByteArray entry = raw.mid(start, nul - start);
+        if (entry.startsWith(key) && entry.size() > key.size() && entry.at(key.size()) == '=')
+            return QString::fromLocal8Bit(entry.mid(key.size() + 1));
+        start = nul + 1;
+    }
+    return {};
+}
+
+QStringList heroic_log_roots_for_pid(qint64 pid)
+{
+    QString state_home = read_proc_env_value(pid, QByteArrayLiteral("XDG_STATE_HOME"));
+    QString home = read_proc_env_value(pid, QByteArrayLiteral("HOME"));
+    if (home.isEmpty()) {
+        const QByteArray home_env = qgetenv("HOME");
+        home = !home_env.isEmpty() ? QString::fromLocal8Bit(home_env) : QDir::homePath();
+    }
+    if (state_home.isEmpty())
+        state_home = home + QStringLiteral("/.local/state");
+
+    QStringList roots;
+    const auto add_root = [&roots](const QString& path) {
+        const QString clean = QDir::cleanPath(path);
+        if (!clean.isEmpty() && !roots.contains(clean))
+            roots.append(clean);
+    };
+    add_root(state_home + QStringLiteral("/Heroic/logs"));
+    add_root(state_home + QStringLiteral("/dark1hgl/logs"));
+    add_root(state_home + QStringLiteral("/Dark1HGL/logs"));
+    add_root(home + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/.local/state/Heroic/logs"));
+    return roots;
+}
+
+QStringList sideload_config_roots(const QString& user_data_dir)
+{
+    QStringList roots;
+    const auto add_root = [&roots](const QString& path) {
+        if (path.isEmpty())
+            return;
+        const QString clean = QDir::cleanPath(path);
+        if (!roots.contains(clean))
+            roots.append(clean);
+    };
+    if (!user_data_dir.isEmpty()) {
+        add_root(user_data_dir);
+        return roots;
+    }
+
+    const QStringList cfg_roots = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    for (const QString& cfg : cfg_roots) {
+        add_root(cfg + QStringLiteral("/heroic"));
+        add_root(cfg + QStringLiteral("/Heroic"));
+        add_root(cfg + QStringLiteral("/dark1hgl"));
+        add_root(cfg + QStringLiteral("/Dark1HGL"));
+    }
+    const QByteArray home_env = qgetenv("HOME");
+    const QString home = !home_env.isEmpty() ? QString::fromLocal8Bit(home_env) : QDir::homePath();
+    add_root(home + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config/heroic"));
+    return roots;
+}
+
+bool launch_log_still_open(const QString& log_path, const QDateTime& process_started)
+{
+    const QFileInfo info(log_path);
+    if (!info.exists() || !info.isFile() || info.size() <= 0)
+        return false;
+    if (process_started.isValid() && info.lastModified() < process_started)
+        return false;
+
+    QFile file(log_path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const qint64 tail = qMin<qint64>(file.size(), 512);
+    if (!file.seek(file.size() - tail))
+        return false;
+    const QByteArray ending = file.read(tail);
+    return !ending.contains("End of log");
+}
+
+bool heroic_has_browser_sideload(qint64 pid, const QString& user_data_dir)
+{
+    if (pid <= 1)
+        return false;
+
+    const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
+    const QDateTime process_started = QFileInfo(proc_dir).lastModified();
+    const QStringList argv = read_proc_argv(proc_dir);
+    QString launched_app;
+    for (const QString& arg : argv) {
+        if (!arg.startsWith(QLatin1String("heroic://"), Qt::CaseInsensitive))
+            continue;
+        const QUrl url(arg);
+        if (url.scheme().compare(QLatin1String("heroic"), Qt::CaseInsensitive) != 0
+            || url.host().compare(QLatin1String("launch"), Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        const QStringList parts = url.path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (parts.size() >= 2 && parts.at(0).compare(QLatin1String("sideload"), Qt::CaseInsensitive) == 0)
+            launched_app = parts.last();
+    }
+
+    const QStringList log_roots = heroic_log_roots_for_pid(pid);
+    for (const QString& root : sideload_config_roots(user_data_dir)) {
+        QFile library(root + QStringLiteral("/sideload_apps/library.json"));
+        if (!library.open(QIODevice::ReadOnly | QIODevice::Text))
+            continue;
+        const QJsonDocument doc = QJsonDocument::fromJson(library.readAll());
+        QJsonArray games;
+        if (doc.isObject())
+            games = doc.object().value(QLatin1String("games")).toArray();
+        else if (doc.isArray())
+            games = doc.array();
+
+        for (const QJsonValue& value : games) {
+            const QJsonObject game = value.toObject();
+            const QString app_name = game.value(QLatin1String("app_name")).toString().trimmed();
+            const QString browser_url = game.value(QLatin1String("browserUrl")).toString().trimmed();
+            if (app_name.isEmpty() || browser_url.isEmpty())
+                continue;
+
+            // A protocol launch of this browser game is still running in this helper.
+            if (!launched_app.isEmpty() && launched_app == app_name)
+                return true;
+
+            for (const QString& log_root : log_roots) {
+                const QString log_path = log_root
+                    + QStringLiteral("/games/")
+                    + app_name
+                    + QStringLiteral("_sideload/launch.log");
+                if (launch_log_still_open(log_path, process_started))
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 void kill_verified_heroic_children(qint64 parent_pid)
 {
     for (qint64 child : find_descendant_pids(parent_pid)) {
@@ -494,7 +644,9 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
             }
 
             // Never tear down a profile that is mid-game (GUI Heroic/Dark1HGL).
-            if (heroic_has_game_like_descendant(target.pid)) {
+            // A browser sideload is a window inside the helper, not a child process.
+            if (heroic_has_game_like_descendant(target.pid)
+                || heroic_has_browser_sideload(target.pid, info.user_data_dir)) {
                 Log::warning(LOGMSG(
                     "Heroic/Dark1HGL pid %1 still has a running game (%2); leaving it running")
                     .arg(target.pid).arg(phase));
@@ -519,7 +671,8 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                         Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 started a transfer during shutdown; skipping SIGKILL").arg(target.pid));
                         continue;
                     }
-                    if (heroic_has_game_like_descendant(target.pid)) {
+                    if (heroic_has_game_like_descendant(target.pid)
+                        || heroic_has_browser_sideload(target.pid, info.user_data_dir)) {
                         Log::warning(LOGMSG("Heroic/Dark1HGL pid %1 started a game during shutdown; skipping SIGKILL").arg(target.pid));
                         continue;
                     }
@@ -582,7 +735,8 @@ bool close_heroic_instances(const helpers::HeroicLaunchInfo& info, const QString
                     break;
                 }
 
-                if (heroic_has_game_like_descendant(fp_pid)) {
+                if (heroic_has_game_like_descendant(fp_pid)
+                    || heroic_has_browser_sideload(fp_pid, info.user_data_dir)) {
                     Log::warning(LOGMSG(
                         "Flatpak Heroic pid %1 still has a running game (%2); leaving it running")
                         .arg(fp_pid).arg(phase));
@@ -642,10 +796,44 @@ std::vector<qint64> list_live_pids()
     return pids;
 }
 
+QString process_stem(QString name)
+{
+    name = name.toLower();
+    if (name.endsWith(QLatin1String(".exe")))
+        name.chop(4);
+    return name;
+}
+
+bool pid_is_wine_session_helper(qint64 pid)
+{
+    const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
+    const QString exe_name = QFileInfo(read_symlink_raw(proc_dir + QLatin1String("/exe"))).fileName().toLower();
+    QString comm;
+    QFile comm_file(proc_dir + QLatin1String("/comm"));
+    if (comm_file.open(QIODevice::ReadOnly))
+        comm = QString::fromLocal8Bit(comm_file.readAll()).trimmed().toLower();
+
+    const auto is_helper = [](const QString& stem) {
+        return stem == QLatin1String("wineserver")
+            || stem == QLatin1String("wineserver64")
+            || stem == QLatin1String("services")
+            || stem == QLatin1String("explorer")
+            || stem == QLatin1String("rpcss")
+            || stem == QLatin1String("winedevice")
+            || stem == QLatin1String("plugplay")
+            || stem == QLatin1String("svchost")
+            || stem == QLatin1String("conhost")
+            || stem == QLatin1String("rundll32");
+    };
+    return is_helper(process_stem(exe_name)) || is_helper(process_stem(comm));
+}
+
 bool pid_is_live_game_like(qint64 pid)
 {
     const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
     if (!QFileInfo::exists(proc_dir) || proc_pid_is_exited(proc_dir))
+        return false;
+    if (pid_is_wine_session_helper(pid))
         return false;
     const QString exe_path = read_symlink_raw(proc_dir + QLatin1String("/exe"));
     const QString exe_name = QFileInfo(exe_path).fileName().toLower();
@@ -656,11 +844,13 @@ bool pid_is_live_game_like(qint64 pid)
     return helpers::heroic_descendant_is_game_like(exe_name, comm, read_proc_argv(proc_dir), exe_path);
 }
 
-std::vector<qint64> new_game_like_pids(const std::vector<qint64>& baseline)
+std::vector<qint64> new_launch_tree_pids(const std::vector<qint64>& baseline)
 {
     std::unordered_set<qint64> known(baseline.begin(), baseline.end());
     std::vector<qint64> found;
-    for (qint64 pid : list_live_pids()) {
+    // Launch-URL children are adopted by Chiron after Heroic exits. Unrelated
+    // desktop processes are not in this tree, so they cannot hold the session.
+    for (qint64 pid : find_descendant_pids(static_cast<qint64>(::getpid()))) {
         if (known.count(pid) != 0)
             continue;
         if (pid_is_live_game_like(pid))
@@ -669,50 +859,71 @@ std::vector<qint64> new_game_like_pids(const std::vector<qint64>& baseline)
     return found;
 }
 
+void reap_adopted_launch_children()
+{
+    // Subreaper adoption leaves exited handoff processes as zombies until waited.
+    // Reap only our own children so QProcess and other waiters keep their status.
+    const std::vector<qint64> children = find_descendant_pids(static_cast<qint64>(::getpid()));
+    for (qint64 pid : children) {
+        QFile status_file(QStringLiteral("/proc/%1/status").arg(pid));
+        if (!status_file.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray status = status_file.readAll();
+        const int ppid_idx = status.indexOf("\nPPid:\t");
+        if (ppid_idx < 0)
+            continue;
+        const int val_start = ppid_idx + 7;
+        int val_end = status.indexOf('\n', val_start);
+        if (val_end < 0)
+            val_end = status.size();
+        const qint64 ppid = status.mid(val_start, val_end - val_start).trimmed().toLongLong();
+        if (ppid != static_cast<qint64>(::getpid()))
+            continue;
+        if (status.contains("State:\tZ") || status.contains("State:\tX"))
+            ::waitpid(static_cast<pid_t>(pid), nullptr, WNOHANG);
+    }
+}
+
 void wait_for_launch_url_handoff(const std::vector<qint64>& baseline)
 {
     // Heroic returns as soon as `wine start <launchUrl>` exits. Give the handed-off
-    // app a moment to appear, then keep the Chiron session open until it exits.
+    // app a moment to appear, then keep the Chiron session open until that launch
+    // tree exits. Do not follow unrelated processes or Wine's leftover server.
     constexpr int kAppearMs = 8000;
     constexpr int kStepMs = 250;
     std::unordered_set<qint64> watched;
     QElapsedTimer appear;
     appear.start();
     while (appear.elapsed() < kAppearMs) {
-        for (qint64 pid : new_game_like_pids(baseline))
+        reap_adopted_launch_children();
+        for (qint64 pid : new_launch_tree_pids(baseline))
             watched.insert(pid);
         if (!watched.empty())
             break;
         pump_ui_sleep(kStepMs);
     }
-    if (watched.empty())
+    if (watched.empty()) {
+        reap_adopted_launch_children();
         return;
+    }
 
     Log::info(LOGMSG("Waiting for the launch-URL sideload to exit"));
     while (true) {
+        reap_adopted_launch_children();
+        for (qint64 pid : new_launch_tree_pids(baseline))
+            watched.insert(pid);
+
         bool any_live = false;
         for (qint64 pid : watched) {
             const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
-            if (QFileInfo::exists(proc_dir) && !proc_pid_is_exited(proc_dir)) {
+            if (QFileInfo::exists(proc_dir) && !proc_pid_is_exited(proc_dir) && pid_is_live_game_like(pid)) {
                 any_live = true;
                 break;
             }
         }
         if (!any_live) {
-            // The first process may have handed off to a child that outlived it.
-            const std::vector<qint64> extra = new_game_like_pids(baseline);
-            for (qint64 pid : extra)
-                watched.insert(pid);
-            bool child_live = false;
-            for (qint64 pid : watched) {
-                const QString proc_dir = QStringLiteral("/proc/%1").arg(pid);
-                if (QFileInfo::exists(proc_dir) && !proc_pid_is_exited(proc_dir)) {
-                    child_live = true;
-                    break;
-                }
-            }
-            if (!child_live)
-                return;
+            reap_adopted_launch_children();
+            return;
         }
         pump_ui_sleep(kStepMs);
     }
@@ -1281,7 +1492,14 @@ void ProcessLauncher::runProcess(
     m_heroic_abort_triggered = false;
 
     if (m_heroic_launch.is_heroic_launch) {
-        m_launch_baseline_pids = list_live_pids();
+        m_launch_baseline_pids = find_descendant_pids(static_cast<qint64>(::getpid()));
+        if (m_heroic_launch.sideload_launch_url) {
+            int previous = 0;
+            if (::prctl(PR_GET_CHILD_SUBREAPER, &previous) == 0)
+                m_launch_url_subreaper_prev = previous;
+            if (::prctl(PR_SET_CHILD_SUBREAPER, 1) == 0)
+                m_launch_url_subreaper = true;
+        }
         // Close any pre-existing GUI/tray instance *before* allocating m_process
         // and before beforeRun(), so a busy session never fires PROCESS_STARTED
         // / TerminalKbd without a matching finish.
@@ -1689,6 +1907,11 @@ void ProcessLauncher::afterRun()
     m_heroic_fatal_error.clear();
     m_heroic_abort_triggered = false;
     m_launch_baseline_pids.clear();
+    if (m_launch_url_subreaper) {
+        ::prctl(PR_SET_CHILD_SUBREAPER, m_launch_url_subreaper_prev);
+        m_launch_url_subreaper = false;
+        m_launch_url_subreaper_prev = 0;
+    }
 #endif
 #ifndef Q_OS_ANDROID
     if (m_process) {
