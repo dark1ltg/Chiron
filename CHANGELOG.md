@@ -4,6 +4,8 @@ All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
 
+## [0.2.14] — 2026-12-13
+
 ### Changed
 
 - Documentation now matches the current GOG launcher rules: Dark1HGL libraries ignore a stock Heroic `providers.gog.launch_helper`, Flatpak Heroic libraries launch through Flatpak, and an already-open helper is closed before launch unless a game, download, or cloud save sync is still running.

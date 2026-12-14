@@ -1,4 +1,4 @@
-# Chiron v0.2.13 snapshot
+# Chiron v0.2.14 snapshot
 
 Source: https://github.com/dark1ltg/Chiron
 Synced from `main` for tools that cannot fetch live GitHub pages.
@@ -11,7 +11,7 @@ Synced from `main` for tools that cannot fetch live GitHub pages.
 
 Chiron brings your emulators, Steam games, Lutris games, and GOG collection together in a single couch-friendly launcher for Linux. Pick up a controller, scroll through your library, and play. No juggling launchers, no hunting for install folders.
 
-**Current release: 0.2.13** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
+**Current release: 0.2.14** · [Download the AppImage](https://github.com/dark1ltg/Chiron/releases/latest) · [What's new](CHANGELOG.md)
 
 ## Screenshots
 
@@ -34,8 +34,8 @@ Chiron brings your emulators, Steam games, Lutris games, and GOG collection toge
 ## Get started
 
 ```sh
-chmod +x Chiron-0.2.13-x86_64.AppImage
-./Chiron-0.2.13-x86_64.AppImage
+chmod +x Chiron-0.2.14-x86_64.AppImage
+./Chiron-0.2.14-x86_64.AppImage
 ```
 
 Grab the latest AppImage (and the matching full source archive) from [Releases](https://github.com/dark1ltg/Chiron/releases/latest).
@@ -107,7 +107,7 @@ ctest --test-dir build --output-on-failure
 To build the AppImage yourself:
 
 ```sh
-VERSION=0.2.13 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.13-x86_64.AppImage
+VERSION=0.2.14 ./scripts/build-appimage.sh   # → dist/Chiron-0.2.14-x86_64.AppImage
 ```
 
 If you start from a release `Chiron-*-source.tar.gz`, all submodules are already included, so skip the `git submodule` step. Releases are built and published automatically by [GitHub Actions](.github/workflows/release-appimage.yml).
@@ -127,6 +127,8 @@ UI translations live in the `lang/` git submodule (upstream Pegasus locale sourc
 All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
+
+## [0.2.14] — 2026-12-13
 
 ### Changed
 

@@ -1,34 +1,26 @@
-## Chiron 0.2.13
+## Chiron 0.2.14
 
-Bundled community themes land in the AppImage, plus a round of Heroic/Dark1HGL, Steam/Lutris/GOG, and scan polish on top of 0.2.12.
+Documentation and command-line help now match the current 0.2.13 launch and config behavior. The AppImage and source archive are the current build.
 
-### What’s new
+### What’s updated
 
-- **Community themes ship in the AppImage.** Reprise, RetroidFlix, Flixnet, refiOS, clean-covers, clearOS, Vapour, EasyLaunch, Ludens, gameOS-fire-sKye, PlayHub, and 9999999-in-1 Polystation are under Settings → Theme — no source build required.
-- **Theme paths survive AppImage remounts.** Settings store a stable `share/chiron/themes/<name>/` key instead of a transient `/tmp/.mount_…` path; user theme copies still win over bundled ones.
-
-### What’s fixed
-
-- **Safer Heroic/Dark1HGL close & watchdog.** Games named like store tools (`Legendary.exe`) are no longer killed as helpers; Ren'Py/Python and Electron games count correctly; Flatpak close refuses kill when PIDs are missing; busy sessions never arm `PROCESS_STARTED`; transfer wait is capped; fallback kills clean store-runner children.
-- **Steam / Lutris / GOG / ES2.** Prefer Lutris dirs that have `pga.db`; refuse dead `lutris`/`flatpak`/`steam` launch prefixes; escape Flatpak CLI paths; use real `$HOME` for `~/.steam`; expand `~` in ES2 `installdir`; warn when Flatpak Heroic titles are skipped; keep multiple usable GOG installs of the same id.
-- **Game-index cache v9.** Fingerprint Flatpak CLI path and ES2 emulator binaries; validate cached `steam` and relative PATH launch commands.
-- **No more NoGames flash on reload.** `scanner.running` is set before the library is cleared.
+- **GOG launch docs.** Dark1HGL libraries ignore a stock Heroic `providers.gog.launch_helper`. Flatpak Heroic libraries launch through Flatpak. An already-open helper is closed before launch unless a game, download, or cloud save sync is still running.
+- **Portable logs.** Portable mode keeps `lastrun.log` beside the AppImage or binary, and turns on with `--portable` or `portable.txt`.
+- **Gamepad help.** `--help` now says Chiron when describing automatic gamepad layout detection.
 
 ### Downloads
 
-- **Linux x86_64 AppImage**: `Chiron-0.2.13-x86_64.AppImage`
+- **Linux x86_64 AppImage**: `Chiron-0.2.14-x86_64.AppImage`
 
 ```sh
-chmod +x Chiron-0.2.13-x86_64.AppImage
-./Chiron-0.2.13-x86_64.AppImage
+chmod +x Chiron-0.2.14-x86_64.AppImage
+./Chiron-0.2.14-x86_64.AppImage
 ```
 
-- **Full source archive (with submodules)**: `Chiron-0.2.13-source.tar.gz`
-
-The AppImage and source archive on this release were rebuilt after the README, changelog, and snapshot were aligned with the 0.2.13 launch and config behavior.
+- **Full source archive (with submodules)**: `Chiron-0.2.14-source.tar.gz`
 
 ```sh
-tar xzf Chiron-0.2.13-source.tar.gz
-cd Chiron-0.2.13
+tar xzf Chiron-0.2.14-source.tar.gz
+cd Chiron-0.2.14
 cmake -B build && cmake --build build
 ```
