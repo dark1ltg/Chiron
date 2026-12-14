@@ -6,8 +6,8 @@
   <project_license>GPL-3.0+</project_license>
   <summary>Linux game library frontend — AppImage for emulators, Steam, Lutris, and GOG</summary>
   <description>
-    <p>Chiron is a Linux game library frontend. One AppImage to browse your collection and launch emulators, Steam and Lutris games, native titles, and GOG games—including Windows/Proton installs managed by Heroic or Dark1HGL.</p>
-    <p>Shipped as a Linux x86_64 AppImage alongside a full source archive. Discovers Heroic / Dark1HGL and Flatpak Heroic GOG libraries, native ~/GOG Games start.sh installs, Steam (native and Flatpak), and Lutris (including Flatpak). Ships the default Grid theme plus curated community themes; additional Pegasus-format themes are supported under ~/.config/chiron/themes.</p>
+    <p>Chiron is a Linux game library frontend. One AppImage to browse your collection and launch emulators, Steam and Lutris games, native titles, and GOG games—including Windows/Proton installs managed by Heroic or Dark1HGL, and games added by hand in those launchers.</p>
+    <p>Shipped as a Linux x86_64 AppImage alongside a full source archive. Discovers Heroic / Dark1HGL and Flatpak Heroic GOG libraries, including hand-imported sideloaded games, native ~/GOG Games start.sh installs, Steam (native and Flatpak), and Lutris (including Flatpak). A sideloaded game stays listed when its drive is unplugged. Ships the default Grid theme plus curated community themes; additional Pegasus-format themes are supported under ~/.config/chiron/themes.</p>
   </description>
   <content_rating type="oars-1.1" />
   <releases>

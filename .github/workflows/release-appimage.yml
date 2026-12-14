@@ -108,6 +108,7 @@ jobs:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: Chiron ${{ steps.ver.outputs.version }}
           body_path: .github/release-notes.md
+          overwrite_files: true
           files: |
             dist/Chiron-*-x86_64.AppImage
             dist/Chiron-*-source.tar.gz

@@ -18,6 +18,8 @@ Heroic and Dark1HGL games added by hand are imported into the GOG collection.
 - Browser sideloads stay open until the browser window closes, and a later launch leaves an already-open browser game running.
 - Launch-URL sideloads wait for the game they started, without treating unrelated processes or Wine’s leftover server as the game.
 - When a sideload is the same install as a GOG game, the GOG entry is kept and the sideload’s favorite and play time stay with it.
+- The library cache keeps a dropped sideload’s old identity, so those favorites and play time still resolve after a cache restore.
+- Documentation describes sideloaded GOG imports, drive state, Proton launch rules, browser and launch-URL sessions, and the helper left running when a browser sideload is open.
 
 ## [0.2.14] — 2026-12-13
 
