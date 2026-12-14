@@ -19,8 +19,10 @@
 
 #include "Log.h"
 #include "Paths.h"
+#include "model/gaming/Assets.h"
 #include "model/gaming/Collection.h"
 #include "model/gaming/Game.h"
+#include "types/AssetType.h"
 #include "providers/ProviderUtils.h"
 #include "providers/SearchContext.h"
 #include "utils/CommandTokenizer.h"
@@ -54,6 +56,8 @@ struct GogEntry {
     QString launch_cmd;
     QString workdir;
     QString install_dir;
+    QString art_cover;
+    QString art_square;
     bool sideload = false;
 
     GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir, QString install_dir = QString())
@@ -532,7 +536,7 @@ HeroicLaunchers find_heroic_launchers(const HashMap<QString, std::vector<QString
             "Dark1HGL/Heroic AppImage not found in ~/, ~/Applications, ~/AppImages, ~/Games, ~/Downloads, "
             "~/Desktop, ~/.local/bin, ~/bin, or /opt (look for Heroic-*-gog.*.AppImage). "
             "Set providers.gog.launch_helper to your Dark1HGL AppImage path. "
-            "Skipping Heroic GOG import."));
+            "Skipping Heroic and Dark1HGL import."));
     }
 
     return out;
@@ -570,7 +574,7 @@ QString launch_prefix_for_root(
             return launchers.dark1hgl_prefix;
         }
         Log::warning(log_tag, LOGMSG(
-            "Found Dark1HGL GOG installs under `%1` but no Dark1HGL binary/AppImage was detected; "
+            "Found Dark1HGL games under `%1` but no Dark1HGL binary/AppImage was detected; "
             "refusing to launch them with stock Heroic (which would report them as not installed). "
             "Set providers.gog.launch_helper to your Dark1HGL AppImage path.").arg(root));
         return {};
@@ -818,6 +822,54 @@ QJsonArray read_installed_gog_array(const QString& installed_path)
     return {};
 }
 
+QString resolve_sideload_path(QString path, const QString& folder, const QString& root)
+{
+    path = normalize_install_path(path);
+    if (path.isEmpty() || QFileInfo(path).isAbsolute())
+        return path;
+    if (!folder.isEmpty())
+        return normalize_install_path(folder + QChar('/') + path);
+    if (!root.isEmpty())
+        return normalize_install_path(root + QChar('/') + path);
+    return path;
+}
+
+QString read_sideload_target_exe(const QString& root, const QString& app_name)
+{
+    if (root.isEmpty() || app_name.isEmpty())
+        return {};
+
+    QFile file(root + QStringLiteral("/GamesConfig/") % app_name % QStringLiteral(".json"));
+    if (!file.open(QFile::ReadOnly | QFile::Text))
+        return {};
+
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return {};
+
+    const QJsonObject root_obj = doc.object();
+    const QJsonObject settings = root_obj.value(app_name).isObject()
+        ? root_obj.value(app_name).toObject()
+        : root_obj;
+    return settings.value(QLatin1String("targetExe")).toString().trimmed();
+}
+
+QString sideload_asset_uri(const QString& raw, const QString& folder, const QString& root)
+{
+    const QString path = raw.trimmed();
+    if (path.isEmpty())
+        return {};
+    if (path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+        || path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)
+        || path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+        return path;
+    }
+    const QString resolved = resolve_sideload_path(path, folder, root);
+    if (resolved.isEmpty() || !QFileInfo(resolved).isAbsolute())
+        return {};
+    return QUrl::fromLocalFile(QFileInfo(resolved).absoluteFilePath()).toString();
+}
+
 QJsonArray read_sideload_games(const QString& library_path)
 {
     QFile library_file(library_path);
@@ -968,16 +1020,28 @@ void append_heroic_entries(
             if (folder.isEmpty())
                 folder = normalize_install_path(install.value(QLatin1String("install_path")).toString());
 
-            QString exe = normalize_install_path(install.value(QLatin1String("executable")).toString());
-            if (exe.isEmpty())
+            QString exe = resolve_sideload_path(
+                install.value(QLatin1String("executable")).toString(), folder, root);
+            const QString target_exe = resolve_sideload_path(
+                read_sideload_target_exe(root, app_name), folder, root);
+            if (!target_exe.isEmpty())
+                exe = target_exe;
+
+            const QString browser_url = obj.value(QLatin1String("browserUrl")).toString().trimmed();
+            const QString launch_url = obj.value(QLatin1String("launchUrl")).toString().trimmed();
+            const bool helper_can_launch = !browser_url.isEmpty() || !launch_url.isEmpty();
+            if (exe.isEmpty() && !helper_can_launch)
                 continue;
-            if (!QFileInfo(exe).isAbsolute() && !folder.isEmpty())
-                exe = normalize_install_path(folder + QChar('/') + exe);
+            if (exe.isEmpty()) {
+                exe = !folder.isEmpty()
+                    ? folder
+                    : (root + QStringLiteral("/sideload_apps/") % app_name);
+            }
 
             // Keep the library entry when the executable is on an unmounted drive,
             // matching Heroic GOG installs. The URI stays stable so favorites and
             // play time survive until the drive comes back.
-            const bool path_missing = !QFileInfo::exists(exe);
+            const bool path_missing = !helper_can_launch && !QFileInfo::exists(exe);
             if (path_missing) {
                 Log::warning(log_tag, LOGMSG(
                     "Sideloaded game `%1` is missing at `%2` (drive unmounted?). "
@@ -1009,6 +1073,8 @@ void append_heroic_entries(
                 std::move(install_dir),
             };
             entry.sideload = true;
+            entry.art_cover = obj.value(QLatin1String("art_cover")).toString().trimmed();
+            entry.art_square = obj.value(QLatin1String("art_square")).toString().trimmed();
             entries.emplace_back(std::move(entry));
             added_sideloads++;
         }
@@ -1031,6 +1097,33 @@ QString canonical_dir_key(const QString& dir_path)
     const QFileInfo fi(dir_path);
     const QString canonical = fi.exists() ? fi.canonicalFilePath() : QString();
     return canonical.isEmpty() ? QDir::cleanPath(dir_path) : canonical;
+}
+
+void collapse_sideload_entries(std::vector<GogEntry>& entries)
+{
+    // One library game per sideload id. Dark1HGL is scanned first, so it keeps
+    // the launch unless its copy is missing and a later profile copy is present.
+    HashMap<QString, size_t> index;
+    std::vector<GogEntry> out;
+    out.reserve(entries.size());
+    for (GogEntry& entry : entries) {
+        if (!entry.sideload || entry.id.isEmpty()) {
+            out.emplace_back(std::move(entry));
+            continue;
+        }
+        const auto it = index.find(entry.id);
+        if (it == index.end()) {
+            index.emplace(entry.id, out.size());
+            out.emplace_back(std::move(entry));
+            continue;
+        }
+        GogEntry& existing = out[it->second];
+        const bool entry_ok = QFileInfo::exists(entry.exe);
+        const bool existing_ok = QFileInfo::exists(existing.exe);
+        if (entry_ok && !existing_ok)
+            existing = std::move(entry);
+    }
+    entries = std::move(out);
 }
 
 void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
@@ -1235,6 +1328,7 @@ std::vector<GogEntry> find_game_entries(
     }
 
     append_heroic_entries(entries, options, log_tag);
+    collapse_sideload_entries(entries);
     dedupe_entries_by_gog_id(entries);
 #else
     Q_UNUSED(log_tag);
@@ -1260,6 +1354,7 @@ HashMap<QString, model::Game*> register_game_entries(
             const QString gog_uri = QLatin1String("gog:") % gogentry.id;
             game_ptr = sctx.game_by_uri(gog_uri);
             model::GameFile* file_ptr = nullptr;
+            const bool already_registered = game_ptr != nullptr;
             if (!game_ptr) {
                 game_ptr = sctx.create_game_for(collection);
                 file_ptr = sctx.game_add_uri(*game_ptr, gog_uri);
@@ -1267,6 +1362,8 @@ HashMap<QString, model::Game*> register_game_entries(
                 sctx.game_add_to(*game_ptr, collection);
                 file_ptr = sctx.gamefile_by_uri(gog_uri);
             }
+            if (gogentry.sideload && already_registered)
+                continue;
 
             if (file_ptr) {
                 if (!gogentry.exe.isEmpty())
@@ -1290,6 +1387,19 @@ HashMap<QString, model::Game*> register_game_entries(
             .setTitle(gogentry.name)
             .setLaunchCmd(gogentry.launch_cmd)
             .setLaunchWorkdir(gogentry.workdir);
+
+        if (gogentry.sideload) {
+            const QString cover = sideload_asset_uri(gogentry.art_cover, gogentry.install_dir, QString());
+            const QString square = sideload_asset_uri(gogentry.art_square, gogentry.install_dir, QString());
+            if (!cover.isEmpty())
+                game_ptr->assetsMut().add_uri(AssetType::BOX_FRONT, cover);
+            if (!square.isEmpty()) {
+                game_ptr->assetsMut().add_uri(AssetType::UI_TILE, square);
+                game_ptr->assetsMut().add_uri(AssetType::UI_STEAMGRID, square);
+                if (cover.isEmpty())
+                    game_ptr->assetsMut().add_uri(AssetType::BOX_FRONT, square);
+            }
+        }
 
         if (looks_numeric_gog_id(gogentry.id))
             gogid_map.emplace(gogentry.id, game_ptr);

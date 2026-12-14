@@ -48,6 +48,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QStringList>
 #include <QTextStream>
 #include <unordered_set>
@@ -359,23 +360,66 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                 QString executable = install.value(QStringLiteral("executable")).toString().trimmed();
                 executable.replace(QLatin1Char('\\'), QLatin1Char('/'));
 
-                QString location = folder;
-                if (location.isEmpty() && !executable.isEmpty()) {
-                    const QFileInfo exe_fi(executable);
-                    location = exe_fi.isAbsolute()
-                        ? exe_fi.absolutePath()
-                        : QString();
+                const QString app_name = item.value(QStringLiteral("app_name")).toString().trimmed();
+                if (!app_name.isEmpty())
+                    add_file_fingerprint(out, cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
+
+                QString target_exe;
+                if (!app_name.isEmpty()) {
+                    QFile config_file(cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
+                    if (config_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                        const QJsonDocument config_doc = QJsonDocument::fromJson(config_file.readAll());
+                        if (config_doc.isObject()) {
+                            const QJsonObject config_obj = config_doc.object();
+                            const QJsonObject settings = config_obj.value(app_name).isObject()
+                                ? config_obj.value(app_name).toObject()
+                                : config_obj;
+                            target_exe = settings.value(QStringLiteral("targetExe")).toString().trimmed();
+                            target_exe.replace(QLatin1Char('\\'), QLatin1Char('/'));
+                        }
+                    }
                 }
+                if (!target_exe.isEmpty())
+                    executable = target_exe;
+
+                if (!executable.isEmpty() && !QFileInfo(executable).isAbsolute()) {
+                    if (!folder.isEmpty())
+                        executable = QDir(folder).absoluteFilePath(executable);
+                    else
+                        executable = QDir(cleaned).absoluteFilePath(executable);
+                }
+
+                QString location = folder;
+                if (location.isEmpty() && !executable.isEmpty())
+                    location = QFileInfo(executable).absolutePath();
                 if (!location.isEmpty())
                     install_dirs.append(QDir::cleanPath(location));
 
-                if (executable.isEmpty())
-                    continue;
-                const QFileInfo exe_fi(executable);
-                if (exe_fi.isAbsolute()) {
-                    tracked_install_files.append(exe_fi.absoluteFilePath());
-                } else if (!folder.isEmpty()) {
-                    tracked_install_files.append(QDir(folder).absoluteFilePath(executable));
+                if (!executable.isEmpty())
+                    tracked_install_files.append(QFileInfo(executable).absoluteFilePath());
+
+                const QStringList art_paths {
+                    item.value(QStringLiteral("art_cover")).toString().trimmed(),
+                    item.value(QStringLiteral("art_square")).toString().trimmed(),
+                };
+                for (const QString& art_path : art_paths) {
+                    if (art_path.isEmpty()
+                        || art_path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+                        || art_path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+                        continue;
+                    }
+                    QString local = art_path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)
+                        ? QUrl(art_path).toLocalFile()
+                        : art_path;
+                    local.replace(QLatin1Char('\\'), QLatin1Char('/'));
+                    if (!local.isEmpty() && !QFileInfo(local).isAbsolute()) {
+                        if (!folder.isEmpty())
+                            local = QDir(folder).absoluteFilePath(local);
+                        else
+                            local = QDir(cleaned).absoluteFilePath(local);
+                    }
+                    if (QFileInfo(local).isAbsolute())
+                        tracked_install_files.append(QFileInfo(local).absoluteFilePath());
                 }
             }
         }
