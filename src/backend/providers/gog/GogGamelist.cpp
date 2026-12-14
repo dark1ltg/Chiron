@@ -59,7 +59,6 @@ struct GogEntry {
     QString art_cover;
     QString art_square;
     bool sideload = false;
-    bool explicit_install_dir = false;
 
     GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir, QString install_dir = QString())
         : id(std::move(id))
@@ -128,19 +127,28 @@ void remember_sideload_alias(
 
 struct SideloadPathKeys {
     QStringList exe_keys;
-    QStringList dir_keys;
+    QStringList dir_targets;
 };
+
+bool path_is_inside_dir(const QString& path_key, const QString& dir_key)
+{
+    return !path_key.isEmpty()
+        && !dir_key.isEmpty()
+        && (path_key == dir_key || path_key.startsWith(dir_key + QLatin1Char('/')));
+}
 
 void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
 {
+    // Identity is the launch target Heroic/Dark1HGL was given: targetExe when
+    // set, otherwise the sideload executable. A shared folder_name is not enough,
+    // because two different games can live in one folder.
     const QString exe_key = canonical_file_key(entry.exe);
-    if (!exe_key.isEmpty() && !keys.exe_keys.contains(exe_key))
-        keys.exe_keys.append(exe_key);
-    if (!entry.explicit_install_dir)
+    if (exe_key.isEmpty())
         return;
-    const QString dir_key = canonical_dir_key(entry.install_dir);
-    if (!dir_key.isEmpty() && !keys.dir_keys.contains(dir_key))
-        keys.dir_keys.append(dir_key);
+    if (!keys.exe_keys.contains(exe_key))
+        keys.exe_keys.append(exe_key);
+    if (QFileInfo(entry.exe).isDir() && !keys.dir_targets.contains(exe_key))
+        keys.dir_targets.append(exe_key);
 }
 
 bool sideload_keys_overlap(const SideloadPathKeys& left, const SideloadPathKeys& right)
@@ -149,9 +157,17 @@ bool sideload_keys_overlap(const SideloadPathKeys& left, const SideloadPathKeys&
         if (right.exe_keys.contains(exe_key))
             return true;
     }
-    for (const QString& dir_key : left.dir_keys) {
-        if (right.dir_keys.contains(dir_key))
-            return true;
+    for (const QString& dir_key : left.dir_targets) {
+        for (const QString& exe_key : right.exe_keys) {
+            if (path_is_inside_dir(exe_key, dir_key))
+                return true;
+        }
+    }
+    for (const QString& dir_key : right.dir_targets) {
+        for (const QString& exe_key : left.exe_keys) {
+            if (path_is_inside_dir(exe_key, dir_key))
+                return true;
+        }
     }
     return false;
 }
@@ -162,9 +178,9 @@ void absorb_sideload_path_keys(SideloadPathKeys& into, const SideloadPathKeys& f
         if (!into.exe_keys.contains(exe_key))
             into.exe_keys.append(exe_key);
     }
-    for (const QString& dir_key : from.dir_keys) {
-        if (!into.dir_keys.contains(dir_key))
-            into.dir_keys.append(dir_key);
+    for (const QString& dir_key : from.dir_targets) {
+        if (!into.dir_targets.contains(dir_key))
+            into.dir_targets.append(dir_key);
     }
 }
 
@@ -1141,7 +1157,6 @@ void append_heroic_entries(
             if (name.isEmpty())
                 name = app_name;
 
-            const bool explicit_install_dir = !folder.isEmpty();
             QString install_dir = folder;
             if (install_dir.isEmpty())
                 install_dir = QFileInfo(exe).absolutePath();
@@ -1155,7 +1170,6 @@ void append_heroic_entries(
                 std::move(install_dir),
             };
             entry.sideload = true;
-            entry.explicit_install_dir = explicit_install_dir;
             entry.art_cover = obj.value(QLatin1String("art_cover")).toString().trimmed();
             entry.art_square = obj.value(QLatin1String("art_square")).toString().trimmed();
             entries.emplace_back(std::move(entry));
@@ -1208,8 +1222,8 @@ void collapse_sideload_entries(
     }
 
     // The same hand-imported game can be added twice, or once in each launcher,
-    // under different sideload ids. Keep one copy when the executable or the
-    // recorded install folder is the same, and remember the dropped id.
+    // under different sideload ids. Keep one copy when both records were given
+    // the same launch target, and remember the dropped id.
     // Path keys from every merged copy stay with the kept game so a later copy
     // still matches through a copy that was already folded in.
     std::vector<GogEntry> merged;
@@ -1253,12 +1267,10 @@ bool sideload_matches_gog_dir(const GogEntry& sideload, const QString& gog_dir)
 {
     if (gog_dir.isEmpty())
         return false;
-    const QString dir_key = canonical_dir_key(sideload.install_dir);
-    if (!dir_key.isEmpty() && dir_key == gog_dir)
-        return true;
+    // Drop the sideload only when the launch target Heroic was given is this
+    // GOG install. A matching folder_name alone can belong to a different game.
     const QString exe_key = canonical_file_key(sideload.exe);
-    return !exe_key.isEmpty()
-        && (exe_key == gog_dir || exe_key.startsWith(gog_dir + QLatin1Char('/')));
+    return path_is_inside_dir(exe_key, gog_dir);
 }
 
 void drop_sideloads_already_listed(
