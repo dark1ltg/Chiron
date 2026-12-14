@@ -32,6 +32,8 @@ struct HeroicLaunchInfo {
     bool is_heroic_launch = false;
     bool is_flatpak = false;
     bool is_no_gui = false;
+    bool sideload_browser = false;
+    bool sideload_launch_url = false;
     QString user_data_dir;
 };
 enum class HeroicTransferKind {
@@ -100,6 +102,7 @@ private:
     QString m_heroic_fatal_error;
     bool m_heroic_abort_triggered = false;
     bool m_launch_preparing = false;
+    std::vector<qint64> m_launch_baseline_pids;
 
     void drainHeroicOutput(bool flush_remaining = false);
     void abortStuckHeroicProcess();

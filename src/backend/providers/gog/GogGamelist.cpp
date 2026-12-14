@@ -1030,6 +1030,7 @@ void append_heroic_entries(
             const QString browser_url = obj.value(QLatin1String("browserUrl")).toString().trimmed();
             const QString launch_url = obj.value(QLatin1String("launchUrl")).toString().trimmed();
             const bool helper_can_launch = !browser_url.isEmpty() || !launch_url.isEmpty();
+            const bool has_local_exe = !exe.isEmpty();
             if (exe.isEmpty() && !helper_can_launch)
                 continue;
             if (exe.isEmpty()) {
@@ -1041,7 +1042,8 @@ void append_heroic_entries(
             // Keep the library entry when the executable is on an unmounted drive,
             // matching Heroic GOG installs. The URI stays stable so favorites and
             // play time survive until the drive comes back.
-            const bool path_missing = !helper_can_launch && !QFileInfo::exists(exe);
+            // A launch URL does not hide a missing local executable.
+            const bool path_missing = has_local_exe && !QFileInfo::exists(exe);
             if (path_missing) {
                 Log::warning(log_tag, LOGMSG(
                     "Sideloaded game `%1` is missing at `%2` (drive unmounted?). "
@@ -1124,6 +1126,36 @@ void collapse_sideload_entries(std::vector<GogEntry>& entries)
             existing = std::move(entry);
     }
     entries = std::move(out);
+}
+
+void drop_sideloads_already_listed(std::vector<GogEntry>& entries)
+{
+    // A sideload of a folder Chiron already lists as a GOG install is the same
+    // game. Keep the native or Heroic GOG entry and drop the duplicate sideload.
+    std::vector<QString> gog_dirs;
+    for (const GogEntry& entry : entries) {
+        if (entry.sideload || entry.install_dir.isEmpty())
+            continue;
+        const QString key = canonical_dir_key(entry.install_dir);
+        if (!key.isEmpty())
+            gog_dirs.push_back(key);
+    }
+
+    entries.erase(std::remove_if(entries.begin(), entries.end(), [&gog_dirs](const GogEntry& entry) {
+        if (!entry.sideload)
+            return false;
+        const QString dir_key = canonical_dir_key(entry.install_dir);
+        const QString exe_key = entry.exe.isEmpty() ? QString() : QDir::cleanPath(entry.exe);
+        for (const QString& gog_dir : gog_dirs) {
+            if (!dir_key.isEmpty() && dir_key == gog_dir)
+                return true;
+            if (!exe_key.isEmpty()
+                && (exe_key == gog_dir || exe_key.startsWith(gog_dir + QLatin1Char('/')))) {
+                return true;
+            }
+        }
+        return false;
+    }), entries.end());
 }
 
 void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
@@ -1329,6 +1361,7 @@ std::vector<GogEntry> find_game_entries(
 
     append_heroic_entries(entries, options, log_tag);
     collapse_sideload_entries(entries);
+    drop_sideloads_already_listed(entries);
     dedupe_entries_by_gog_id(entries);
 #else
     Q_UNUSED(log_tag);
@@ -1365,7 +1398,9 @@ HashMap<QString, model::Game*> register_game_entries(
             if (gogentry.sideload && already_registered)
                 continue;
 
-            if (file_ptr) {
+            // Sideload paths stay off the shared filepath map. ES2 and Logiqx scan
+            // later and would otherwise adopt this GOG entry when a ROM path matches.
+            if (file_ptr && !gogentry.sideload) {
                 if (!gogentry.exe.isEmpty())
                     sctx.game_add_filepath_alias(*file_ptr, ::clean_abs_path(QFileInfo(gogentry.exe)));
                 if (!gogentry.install_dir.isEmpty())

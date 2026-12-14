@@ -153,6 +153,21 @@ void add_file_fingerprint(QJsonArray& out, const QString& path)
     out.append(item);
 }
 
+void add_expected_file_fingerprint(QJsonArray& out, const QString& path)
+{
+    const QFileInfo fi(path);
+    if (fi.exists() && fi.isFile()) {
+        add_file_fingerprint(out, path);
+        return;
+    }
+
+    // Record the missing path so creating the file later invalidates the cache.
+    QJsonObject item;
+    item[QStringLiteral("path")] = fi.absoluteFilePath();
+    item[QStringLiteral("exists")] = false;
+    out.append(item);
+}
+
 void add_metadata_fingerprints(QJsonArray& out, const QString& dir_path)
 {
     const QDir dir(dir_path);
@@ -362,7 +377,7 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
 
                 const QString app_name = item.value(QStringLiteral("app_name")).toString().trimmed();
                 if (!app_name.isEmpty())
-                    add_file_fingerprint(out, cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
+                    add_expected_file_fingerprint(out, cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
 
                 QString target_exe;
                 if (!app_name.isEmpty()) {
@@ -419,7 +434,7 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                             local = QDir(cleaned).absoluteFilePath(local);
                     }
                     if (QFileInfo(local).isAbsolute())
-                        tracked_install_files.append(QFileInfo(local).absoluteFilePath());
+                        add_expected_file_fingerprint(out, QFileInfo(local).absoluteFilePath());
                 }
             }
         }
