@@ -54,6 +54,7 @@ struct GogEntry {
     QString launch_cmd;
     QString workdir;
     QString install_dir;
+    bool sideload = false;
 
     GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir, QString install_dir = QString())
         : id(std::move(id))
@@ -759,12 +760,15 @@ QString read_goggame_info_name(const QString& install_path, const QString& prefe
 QString build_heroic_launch_cmd(
     const QString& launch_prefix,
     const QString& config_root,
-    const QString& app_name)
+    const QString& app_name,
+    const QString& runner = QStringLiteral("gog"))
 {
     const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(app_name));
     // gui=false is honored by Heroic/Dark1HGL protocol handling even when a
     // second instance only forwards argv to an already-running Dark1HGL.
-    const QString url = QLatin1String("heroic://launch/gog/")
+    const QString url = QLatin1String("heroic://launch/")
+        % runner
+        % QLatin1Char('/')
         % encoded
         % QLatin1String("?gui=false");
 
@@ -814,6 +818,20 @@ QJsonArray read_installed_gog_array(const QString& installed_path)
     return {};
 }
 
+QJsonArray read_sideload_games(const QString& library_path)
+{
+    QFile library_file(library_path);
+    if (!library_file.open(QFile::ReadOnly | QFile::Text))
+        return {};
+
+    const QJsonDocument doc = QJsonDocument::fromJson(library_file.readAll());
+    if (doc.isObject())
+        return doc.object().value(QLatin1String("games")).toArray();
+    if (doc.isArray())
+        return doc.array();
+    return {};
+}
+
 void append_heroic_entries(
     std::vector<GogEntry>& entries,
     const HashMap<QString, std::vector<QString>>& options,
@@ -839,21 +857,23 @@ void append_heroic_entries(
     for (const QString& root : roots) {
         const QString installed_path = root + QStringLiteral("/gog_store/installed.json");
         const QJsonArray installed = read_installed_gog_array(installed_path);
-        if (installed.isEmpty())
+        const QString sideload_path = root + QStringLiteral("/sideload_apps/library.json");
+        const QJsonArray sideloads = read_sideload_games(sideload_path);
+        if (installed.isEmpty() && sideloads.isEmpty())
             continue;
 
         const QString launch_prefix = launch_prefix_for_root(launchers, root, dark1hgl_root_has_games, log_tag);
         if (launch_prefix.isEmpty()) {
             if (is_flatpak_heroic_root(root)) {
                 Log::warning(log_tag, LOGMSG(
-                    "Found Flatpak Heroic GOG installs under `%1`, but the host `flatpak` CLI "
+                    "Found Flatpak Heroic games under `%1`, but the host `flatpak` CLI "
                     "is missing; skipping those titles until Flatpak is available.")
                     .arg(root));
             }
             continue;
         }
 
-        if (!QFileInfo::exists(root + QStringLiteral("/gog_store/config.json"))) {
+        if (!installed.isEmpty() && !QFileInfo::exists(root + QStringLiteral("/gog_store/config.json"))) {
             Log::warning(log_tag, LOGMSG(
                 "Found GOG installs in `%1`, but `%2/gog_store/config.json` is missing. "
                 "Log in to GOG inside Dark1HGL/Heroic so it loads its installed GOG games.")
@@ -920,8 +940,82 @@ void append_heroic_entries(
             added_from_root++;
         }
 
-        Log::info(log_tag, LOGMSG("Imported %1 GOG game(s) from `%2` via `%3` (userData `%4`)")
-            .arg(QString::number(added_from_root), installed_path, launch_prefix, root));
+        int added_sideloads = 0;
+        for (const QJsonValue& value : sideloads) {
+            const QJsonObject obj = value.toObject();
+            if (obj.isEmpty())
+                continue;
+
+            const QString runner = obj.value(QLatin1String("runner")).toString().trimmed();
+            if (!runner.isEmpty() && runner.compare(QLatin1String("sideload"), Qt::CaseInsensitive) != 0)
+                continue;
+
+            const QJsonValue installed_flag = obj.value(QLatin1String("is_installed"));
+            if (!installed_flag.isUndefined() && !installed_flag.isNull() && !json_truthy(installed_flag))
+                continue;
+
+            const QJsonObject install = obj.value(QLatin1String("install")).toObject();
+            if (json_truthy(obj.value(QLatin1String("is_dlc")))
+                || json_truthy(install.value(QLatin1String("is_dlc")))) {
+                continue;
+            }
+
+            const QString app_name = obj.value(QLatin1String("app_name")).toString().trimmed();
+            if (app_name.isEmpty())
+                continue;
+
+            QString folder = normalize_install_path(obj.value(QLatin1String("folder_name")).toString());
+            if (folder.isEmpty())
+                folder = normalize_install_path(install.value(QLatin1String("install_path")).toString());
+
+            QString exe = normalize_install_path(install.value(QLatin1String("executable")).toString());
+            if (exe.isEmpty())
+                continue;
+            if (!QFileInfo(exe).isAbsolute() && !folder.isEmpty())
+                exe = normalize_install_path(folder + QChar('/') + exe);
+            if (!QFileInfo::exists(exe)) {
+                Log::warning(log_tag, LOGMSG(
+                    "Sideloaded game `%1` is missing its executable at `%2`; skipping.")
+                    .arg(app_name, exe));
+                continue;
+            }
+
+            const QString dedupe_key = QLatin1String("sideload|") % app_name % QChar('|') % exe;
+            if (seen_keys.contains(dedupe_key))
+                continue;
+            seen_keys.insert(dedupe_key);
+
+            QString name = obj.value(QLatin1String("title")).toString().trimmed();
+            if (name.isEmpty())
+                name = QFileInfo(exe).completeBaseName();
+            if (name.isEmpty())
+                name = app_name;
+
+            QString install_dir = folder;
+            if (install_dir.isEmpty() || !QFileInfo(install_dir).isDir())
+                install_dir = QFileInfo(exe).absolutePath();
+
+            GogEntry entry {
+                QLatin1String("sideload-") % app_name,
+                std::move(name),
+                exe,
+                build_heroic_launch_cmd(launch_prefix, root, app_name, QStringLiteral("sideload")),
+                paths::homePath(),
+                std::move(install_dir),
+            };
+            entry.sideload = true;
+            entries.emplace_back(std::move(entry));
+            added_sideloads++;
+        }
+
+        if (!installed.isEmpty() || added_from_root > 0) {
+            Log::info(log_tag, LOGMSG("Imported %1 GOG game(s) from `%2` via `%3` (userData `%4`)")
+                .arg(QString::number(added_from_root), installed_path, launch_prefix, root));
+        }
+        if (added_sideloads > 0) {
+            Log::info(log_tag, LOGMSG("Imported %1 sideloaded game(s) from `%2` via `%3` (userData `%4`)")
+                .arg(QString::number(added_sideloads), sideload_path, launch_prefix, root));
+        }
     }
 }
 
@@ -941,7 +1035,7 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
     // so both deduplicate cleanly and native start.sh still wins.
     HashMap<QString, std::pair<QString, QString>> heroic_by_dir;
     for (const GogEntry& entry : entries) {
-        if (!is_heroic_launch(entry.launch_cmd) || entry.id.isEmpty() || entry.install_dir.isEmpty())
+        if (entry.sideload || !is_heroic_launch(entry.launch_cmd) || entry.id.isEmpty() || entry.install_dir.isEmpty())
             continue;
         const QString key = canonical_dir_key(entry.install_dir);
         if (!key.isEmpty())
@@ -1192,7 +1286,7 @@ HashMap<QString, model::Game*> register_game_entries(
             .setLaunchCmd(gogentry.launch_cmd)
             .setLaunchWorkdir(gogentry.workdir);
 
-        if (!gogentry.id.isEmpty())
+        if (looks_numeric_gog_id(gogentry.id))
             gogid_map.emplace(gogentry.id, game_ptr);
     }
 

@@ -337,6 +337,36 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
         add_file_fingerprint(out, installed_path);
         add_file_fingerprint(out, cleaned + QStringLiteral("/gog_store/config.json"));
         collect_heroic_installed_state(installed_path, install_dirs, tracked_install_files);
+
+        const QString sideload_path = cleaned + QStringLiteral("/sideload_apps/library.json");
+        add_file_fingerprint(out, sideload_path);
+        QFile sideload_file(sideload_path);
+        if (sideload_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QJsonDocument sideload_doc = QJsonDocument::fromJson(sideload_file.readAll());
+            QJsonArray sideload_games;
+            if (sideload_doc.isObject())
+                sideload_games = sideload_doc.object().value(QStringLiteral("games")).toArray();
+            else if (sideload_doc.isArray())
+                sideload_games = sideload_doc.array();
+            for (const QJsonValue& val : sideload_games) {
+                const QJsonObject item = val.toObject();
+                const QJsonObject install = item.value(QStringLiteral("install")).toObject();
+                QString executable = install.value(QStringLiteral("executable")).toString().trimmed();
+                if (executable.isEmpty())
+                    continue;
+                executable.replace(QLatin1Char('\\'), QLatin1Char('/'));
+                const QFileInfo exe_fi(executable);
+                if (exe_fi.isAbsolute()) {
+                    tracked_install_files.append(exe_fi.absoluteFilePath());
+                } else {
+                    QString folder = item.value(QStringLiteral("folder_name")).toString().trimmed();
+                    if (folder.isEmpty())
+                        folder = install.value(QStringLiteral("install_path")).toString().trimmed();
+                    if (!folder.isEmpty())
+                        tracked_install_files.append(QDir(folder).absoluteFilePath(executable));
+                }
+            }
+        }
     }
 
     install_dirs.removeDuplicates();

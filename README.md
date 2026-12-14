@@ -18,7 +18,7 @@ Chiron brings your emulators, Steam games, Lutris games, and GOG collection toge
 
 - **One library for everything.** Retro emulators (EmulationStation), Steam (native and Flatpak), Lutris (native and Flatpak), and GOG all show up side by side, with box art, descriptions, and videos when you have them.
 - **Made for the big screen.** Navigate the whole thing with a gamepad or keyboard. Remap any button to suit you.
-- **GOG that just works.** Chiron finds your GOG games whether they were installed natively or through Heroic or Dark1HGL, and launches them straight into the game without opening a launcher window. Your favorites and play time follow the game, no matter how it was installed.
+- **GOG that just works.** Chiron finds your GOG games whether they were installed natively or through Heroic or Dark1HGL, and launches them straight into the game without opening a launcher window. Games you added by hand in Heroic or Dark1HGL show up in the GOG collection too. Your favorites and play time follow the game, no matter how it was installed.
 - **Always up to date.** Chiron notices when your games or settings change and refreshes your library on its own. Favorites for games on a drive that is not plugged in are kept safe until it comes back.
 - **Tracks your play time.** See how long you have spent in every game, and what you played last.
 - **Make it yours.** Chiron ships a curated set of community themes in the AppImage, and still works with the huge catalog of [Pegasus themes](https://pegasus-frontend.org/themes/).
@@ -38,7 +38,7 @@ Grab the latest AppImage (and the matching full source archive) from [Releases](
 
 ### GOG settings
 
-Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available).
+Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available). Games imported by hand into Heroic or Dark1HGL are read from that profile’s `sideload_apps/library.json`, listed in the GOG collection, and launched through the same helper.
 
 Before a Heroic or Dark1HGL launch, Chiron closes an already-open helper for that profile so the headless launch owns the session and returns you to Chiron when the game exits. If that helper is still busy with a running game, a download, or a cloud save sync, Chiron refuses the launch and leaves the helper alone.
 
