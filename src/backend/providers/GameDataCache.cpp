@@ -54,7 +54,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 13;
+constexpr int CACHE_SCHEMA_VERSION = 14;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -379,16 +379,16 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                 if (!app_name.isEmpty())
                     add_expected_file_fingerprint(out, cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
 
-                if (!executable.isEmpty() && !QFileInfo(executable).isAbsolute()) {
-                    if (!folder.isEmpty())
-                        executable = QDir(folder).absoluteFilePath(executable);
-                    else
-                        executable = QDir(cleaned).absoluteFilePath(executable);
-                }
+                if (!executable.isEmpty() && !QFileInfo(executable).isAbsolute() && !folder.isEmpty())
+                    executable = QDir(folder).absoluteFilePath(executable);
 
-                QString location = folder;
-                if (location.isEmpty() && !executable.isEmpty())
-                    location = QFileInfo(executable).absolutePath();
+                QString location;
+                if (!executable.isEmpty()) {
+                    const QFileInfo exe_info(executable);
+                    location = exe_info.isDir() ? exe_info.absoluteFilePath() : exe_info.absolutePath();
+                } else if (!folder.isEmpty()) {
+                    location = folder;
+                }
                 if (!location.isEmpty())
                     install_dirs.append(QDir::cleanPath(location));
 

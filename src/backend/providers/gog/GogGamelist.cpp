@@ -139,9 +139,9 @@ bool path_is_inside_dir(const QString& path_key, const QString& dir_key)
 
 void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
 {
-    // A manual import is whatever executable and folder the user configured in
-    // Heroic/Dark1HGL. Use that sideload record. A shared folder alone is not
-    // enough, because two different games can live in one folder.
+    // Same executable path means the same Heroic/Dark1HGL import. The folder is
+    // the directory of that executable. A shared folder alone is not enough,
+    // because two different games can live in one folder.
     const QString exe_key = canonical_file_key(entry.exe);
     if (exe_key.isEmpty())
         return;
@@ -1095,10 +1095,12 @@ void append_heroic_entries(
             if (folder.isEmpty())
                 folder = normalize_install_path(install.value(QLatin1String("install_path")).toString());
 
-            // Use the executable and folder stored on the sideload record. That
-            // is the path the user configured when the game was imported.
-            QString exe = resolve_sideload_path(
-                install.value(QLatin1String("executable")).toString(), folder, root);
+            // Heroic/Dark1HGL already points at the executable. Chiron reads that
+            // path and uses the executable's folder. Do not invent a folder under
+            // the launcher config directory.
+            QString exe = normalize_install_path(install.value(QLatin1String("executable")).toString());
+            if (!exe.isEmpty() && !QFileInfo(exe).isAbsolute() && !folder.isEmpty())
+                exe = normalize_install_path(folder + QChar('/') + exe);
 
             const QString browser_url = obj.value(QLatin1String("browserUrl")).toString().trimmed();
             const QString launch_url = obj.value(QLatin1String("launchUrl")).toString().trimmed();
@@ -1106,11 +1108,8 @@ void append_heroic_entries(
             const bool has_local_exe = !exe.isEmpty();
             if (exe.isEmpty() && !helper_can_launch)
                 continue;
-            if (exe.isEmpty()) {
-                exe = !folder.isEmpty()
-                    ? folder
-                    : (root + QStringLiteral("/sideload_apps/") % app_name);
-            }
+            if (exe.isEmpty() && !folder.isEmpty())
+                exe = folder;
 
             // Keep the library entry when the executable is on an unmounted drive,
             // matching Heroic GOG installs. The URI stays stable so favorites and
@@ -1135,9 +1134,17 @@ void append_heroic_entries(
             if (name.isEmpty())
                 name = app_name;
 
-            QString install_dir = folder;
-            if (install_dir.isEmpty())
-                install_dir = QFileInfo(exe).absolutePath();
+            QString install_dir;
+            if (!folder.isEmpty() && (exe.isEmpty() || exe == folder)) {
+                install_dir = folder;
+            } else if (!exe.isEmpty()) {
+                const QFileInfo exe_info(exe);
+                install_dir = exe_info.isDir() ? normalize_install_path(exe) : exe_info.absolutePath();
+            }
+            // A launch URL can have no local path. Keep the entry launchable
+            // without treating the launcher config directory as the game folder.
+            if (exe.isEmpty() && helper_can_launch)
+                exe = app_name;
 
             GogEntry entry {
                 QLatin1String("sideload-") % app_name,
