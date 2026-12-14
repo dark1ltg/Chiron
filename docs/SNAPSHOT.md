@@ -45,10 +45,19 @@ Grab the latest AppImage (and the matching full source archive) from [Releases](
 
 ### GOG settings
 
-Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available). If you keep your games somewhere unusual, or want to choose a specific Heroic or Dark1HGL for launching, add this to `~/.config/chiron/settings.txt`:
+Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available).
+
+Before a Heroic or Dark1HGL launch, Chiron closes an already-open helper for that profile so the headless launch owns the session and returns you to Chiron when the game exits. If that helper is still busy with a running game, a download, or a cloud save sync, Chiron refuses the launch and leaves the helper alone.
+
+If you keep your games somewhere unusual, add the extra folder in `~/.config/chiron/settings.txt`:
 
 ```
 providers.gog.directories: /path/to/extra/gog/root
+```
+
+`providers.gog.launch_helper` can point at a launcher binary or AppImage. For a Dark1HGL library, Chiron uses that path only when the file name looks like Dark1HGL (`dark1hgl`, `dark1-hgl`, or `Heroic-*-gog.*`). A stock Heroic path is ignored for those libraries, and Chiron uses the Dark1HGL it found instead. Flatpak Heroic libraries always launch through Flatpak.
+
+```
 providers.gog.launch_helper: /path/to/Heroic-2.22.5-gog.7-linux-x86_64.AppImage
 ```
 
@@ -83,7 +92,7 @@ ln -s ~/.config/pegasus-frontend/themes/SomeTheme ~/.config/chiron/themes/SomeTh
 - Config: `~/.config/chiron/`
 - Cache: `~/.cache/chiron/`
 - Last-run log: `~/.config/chiron/lastrun.log`
-- Portable / AppImage-local config: `<directory of the AppImage>/config/lastrun.log` when running in portable mode
+- Portable mode: `<directory of the AppImage>/config/lastrun.log` (or `<directory of the binary>/config/lastrun.log` for a source build). Portable mode turns on with `--portable` or a `portable.txt` file beside the AppImage or binary.
 
 ### Building from source
 
@@ -118,6 +127,11 @@ UI translations live in the `lang/` git submodule (upstream Pegasus locale sourc
 All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
+
+### Changed
+
+- Documentation now matches the current GOG launcher rules: Dark1HGL libraries ignore a stock Heroic `providers.gog.launch_helper`, Flatpak Heroic libraries launch through Flatpak, and an already-open helper is closed before launch unless a game, download, or cloud save sync is still running.
+- Portable-mode log location is documented as beside the AppImage or binary, enabled by `--portable` or `portable.txt`.
 
 ## [0.2.13] — 2026-12-09
 

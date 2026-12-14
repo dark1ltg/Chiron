@@ -25,6 +25,8 @@ chmod +x Chiron-0.2.13-x86_64.AppImage
 
 - **Full source archive (with submodules)**: `Chiron-0.2.13-source.tar.gz`
 
+The AppImage and source archive on this release were rebuilt after the README, changelog, and snapshot were aligned with the 0.2.13 launch and config behavior.
+
 ```sh
 tar xzf Chiron-0.2.13-source.tar.gz
 cd Chiron-0.2.13

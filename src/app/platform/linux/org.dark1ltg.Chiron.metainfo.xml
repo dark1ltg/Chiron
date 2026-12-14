@@ -13,7 +13,7 @@
   <releases>
     <release version="0.2.13" date="2026-12-09">
       <description>
-        <p>Bundled community themes in the AppImage, safer Heroic/Dark1HGL close and watchdog (no more Legendary.exe false kills; Ren'Py and Electron games count correctly), Steam/Lutris/GOG/ES2 launch and cache polish, and no NoGames flash on library reload.</p>
+        <p>Bundled community themes in the AppImage, safer Heroic/Dark1HGL close and watchdog (no more Legendary.exe false kills; Ren'Py and Electron games count correctly), Steam/Lutris/GOG/ES2 launch and cache polish, and no NoGames flash on library reload. Project docs describe the current Dark1HGL launch-helper rules, the pre-launch helper close, and portable-mode log paths.</p>
       </description>
       <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.13</url>
     </release>
