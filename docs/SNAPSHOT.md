@@ -132,6 +132,7 @@ All notable changes to **Chiron** are documented here.
 
 - Documentation now matches the current GOG launcher rules: Dark1HGL libraries ignore a stock Heroic `providers.gog.launch_helper`, Flatpak Heroic libraries launch through Flatpak, and an already-open helper is closed before launch unless a game, download, or cloud save sync is still running.
 - Portable-mode log location is documented as beside the AppImage or binary, enabled by `--portable` or `portable.txt`.
+- Command-line help for `--disable-gamepad-autoconfig` now says Chiron.
 
 ## [0.2.13] — 2026-12-09
 

@@ -157,7 +157,7 @@ backend::CliArgs handle_cli_args(QGuiApplication& app)
     const QCommandLineOption arg_gamepad_autoconfig = add_cli_option(argparser,
         QStringLiteral("disable-gamepad-autoconfig"),
         CMDMSG("Disables the automatic layout detection for connected gamepads.\n"
-               "When you connect a gamepad, Pegasus tries to guess its button and axis layout "
+               "When you connect a gamepad, Chiron tries to guess its button and axis layout "
                "automatically based on a list of known devices. Unfortunately this doesn't seem "
                "to work perfectly with some platforms and devices (eg. arcades), in which case "
                "you can disable this feature here."));
