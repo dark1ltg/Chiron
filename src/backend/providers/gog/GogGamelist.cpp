@@ -59,6 +59,7 @@ struct GogEntry {
     QString art_cover;
     QString art_square;
     bool sideload = false;
+    bool explicit_install_dir = false;
 
     GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir, QString install_dir = QString())
         : id(std::move(id))
@@ -98,12 +99,74 @@ QString canonical_dir_key(const QString& dir_path)
     return canonical.isEmpty() ? QDir::cleanPath(dir_path) : canonical;
 }
 
+QString canonical_file_key(const QString& path)
+{
+    return canonical_dir_key(path);
+}
+
 struct SideloadHistoryAlias {
     QString sideload_uri;
     QString kept_id;
     QString kept_exe;
     QString kept_install_dir;
 };
+
+void remember_sideload_alias(
+    std::vector<SideloadHistoryAlias>& history_aliases,
+    const GogEntry& dropped,
+    const GogEntry& kept)
+{
+    if (dropped.id.isEmpty() || dropped.id == kept.id)
+        return;
+    history_aliases.push_back({
+        QLatin1String("gog:") % dropped.id,
+        kept.id,
+        kept.exe,
+        kept.install_dir,
+    });
+}
+
+struct SideloadPathKeys {
+    QStringList exe_keys;
+    QStringList dir_keys;
+};
+
+void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
+{
+    const QString exe_key = canonical_file_key(entry.exe);
+    if (!exe_key.isEmpty() && !keys.exe_keys.contains(exe_key))
+        keys.exe_keys.append(exe_key);
+    if (!entry.explicit_install_dir)
+        return;
+    const QString dir_key = canonical_dir_key(entry.install_dir);
+    if (!dir_key.isEmpty() && !keys.dir_keys.contains(dir_key))
+        keys.dir_keys.append(dir_key);
+}
+
+bool sideload_keys_overlap(const SideloadPathKeys& left, const SideloadPathKeys& right)
+{
+    for (const QString& exe_key : left.exe_keys) {
+        if (right.exe_keys.contains(exe_key))
+            return true;
+    }
+    for (const QString& dir_key : left.dir_keys) {
+        if (right.dir_keys.contains(dir_key))
+            return true;
+    }
+    return false;
+}
+
+void absorb_sideload_path_keys(SideloadPathKeys& into, const SideloadPathKeys& from)
+{
+    for (const QString& exe_key : from.exe_keys) {
+        if (!into.exe_keys.contains(exe_key))
+            into.exe_keys.append(exe_key);
+    }
+    for (const QString& dir_key : from.dir_keys) {
+        if (!into.dir_keys.contains(dir_key))
+            into.dir_keys.append(dir_key);
+    }
+}
 
 #ifdef Q_OS_LINUX
 constexpr QLatin1String HEROIC_FLATPAK_PKG("com.heroicgameslauncher.hgl");
@@ -1078,6 +1141,7 @@ void append_heroic_entries(
             if (name.isEmpty())
                 name = app_name;
 
+            const bool explicit_install_dir = !folder.isEmpty();
             QString install_dir = folder;
             if (install_dir.isEmpty())
                 install_dir = QFileInfo(exe).absolutePath();
@@ -1091,6 +1155,7 @@ void append_heroic_entries(
                 std::move(install_dir),
             };
             entry.sideload = true;
+            entry.explicit_install_dir = explicit_install_dir;
             entry.art_cover = obj.value(QLatin1String("art_cover")).toString().trimmed();
             entry.art_square = obj.value(QLatin1String("art_square")).toString().trimmed();
             entries.emplace_back(std::move(entry));
@@ -1108,31 +1173,80 @@ void append_heroic_entries(
     }
 }
 
-void collapse_sideload_entries(std::vector<GogEntry>& entries)
+void collapse_sideload_entries(
+    std::vector<GogEntry>& entries,
+    std::vector<SideloadHistoryAlias>& history_aliases)
 {
     // One library game per sideload id. Dark1HGL is scanned first, so it keeps
     // the launch unless its copy is missing and a later profile copy is present.
     HashMap<QString, size_t> index;
     std::vector<GogEntry> out;
+    std::vector<SideloadPathKeys> out_keys;
     out.reserve(entries.size());
+    out_keys.reserve(entries.size());
     for (GogEntry& entry : entries) {
         if (!entry.sideload || entry.id.isEmpty()) {
             out.emplace_back(std::move(entry));
+            out_keys.emplace_back();
             continue;
         }
         const auto it = index.find(entry.id);
         if (it == index.end()) {
             index.emplace(entry.id, out.size());
+            SideloadPathKeys path_keys;
+            add_sideload_path_keys(path_keys, entry);
             out.emplace_back(std::move(entry));
+            out_keys.emplace_back(std::move(path_keys));
             continue;
         }
         GogEntry& existing = out[it->second];
+        add_sideload_path_keys(out_keys[it->second], entry);
         const bool entry_ok = QFileInfo::exists(entry.exe);
         const bool existing_ok = QFileInfo::exists(existing.exe);
         if (entry_ok && !existing_ok)
             existing = std::move(entry);
     }
-    entries = std::move(out);
+
+    // The same hand-imported game can be added twice, or once in each launcher,
+    // under different sideload ids. Keep one copy when the executable or the
+    // recorded install folder is the same, and remember the dropped id.
+    // Path keys from every merged copy stay with the kept game so a later copy
+    // still matches through a copy that was already folded in.
+    std::vector<GogEntry> merged;
+    std::vector<SideloadPathKeys> merged_keys;
+    merged.reserve(out.size());
+    merged_keys.reserve(out.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+        GogEntry& entry = out[i];
+        if (!entry.sideload) {
+            merged.emplace_back(std::move(entry));
+            merged_keys.emplace_back();
+            continue;
+        }
+        size_t match = merged.size();
+        for (size_t j = 0; j < merged.size(); ++j) {
+            if (merged[j].sideload && sideload_keys_overlap(out_keys[i], merged_keys[j])) {
+                match = j;
+                break;
+            }
+        }
+        if (match == merged.size()) {
+            merged.emplace_back(std::move(entry));
+            merged_keys.emplace_back(std::move(out_keys[i]));
+            continue;
+        }
+        GogEntry& existing = merged[match];
+        const bool entry_ok = QFileInfo::exists(entry.exe);
+        const bool existing_ok = QFileInfo::exists(existing.exe);
+        if (entry_ok && !existing_ok) {
+            remember_sideload_alias(history_aliases, existing, entry);
+            existing = std::move(entry);
+        } else {
+            remember_sideload_alias(history_aliases, entry, existing);
+        }
+        absorb_sideload_path_keys(merged_keys[match], out_keys[i]);
+    }
+    entries = std::move(merged);
 }
 
 bool sideload_matches_gog_dir(const GogEntry& sideload, const QString& gog_dir)
@@ -1142,7 +1256,7 @@ bool sideload_matches_gog_dir(const GogEntry& sideload, const QString& gog_dir)
     const QString dir_key = canonical_dir_key(sideload.install_dir);
     if (!dir_key.isEmpty() && dir_key == gog_dir)
         return true;
-    const QString exe_key = sideload.exe.isEmpty() ? QString() : QDir::cleanPath(sideload.exe);
+    const QString exe_key = canonical_file_key(sideload.exe);
     return !exe_key.isEmpty()
         && (exe_key == gog_dir || exe_key.startsWith(gog_dir + QLatin1Char('/')));
 }
@@ -1193,24 +1307,41 @@ void retarget_sideload_history_aliases(
     const std::vector<GogEntry>& entries,
     std::vector<SideloadHistoryAlias>& history_aliases)
 {
-    // Dedupe can replace the matched GOG copy with another copy of the same install.
+    // A collapsed sideload may later be dropped in favor of a GOG install, and
+    // GOG dedupe can replace that install with another copy of the same folder.
     for (SideloadHistoryAlias& alias : history_aliases) {
-        const QString alias_dir = canonical_dir_key(alias.kept_install_dir);
+        const GogEntry* kept = nullptr;
         for (const GogEntry& entry : entries) {
-            if (entry.sideload)
-                continue;
-            const QString dir_key = canonical_dir_key(entry.install_dir);
-            const bool same_dir = !alias_dir.isEmpty() && dir_key == alias_dir;
-            const bool same_exe = !alias.kept_exe.isEmpty()
-                && !entry.exe.isEmpty()
-                && QDir::cleanPath(entry.exe) == QDir::cleanPath(alias.kept_exe);
-            if (!same_dir && !same_exe)
-                continue;
-            alias.kept_id = entry.id;
-            alias.kept_exe = entry.exe;
-            alias.kept_install_dir = entry.install_dir;
-            break;
+            if (!alias.kept_id.isEmpty() && entry.id == alias.kept_id) {
+                kept = &entry;
+                break;
+            }
         }
+        if (!kept) {
+            const QString alias_dir = canonical_dir_key(alias.kept_install_dir);
+            const QString alias_exe = canonical_file_key(alias.kept_exe);
+            for (const GogEntry& entry : entries) {
+                const QString dir_key = canonical_dir_key(entry.install_dir);
+                const bool same_dir = !alias_dir.isEmpty() && dir_key == alias_dir;
+                const bool same_exe = !alias_exe.isEmpty()
+                    && canonical_file_key(entry.exe) == alias_exe;
+                const bool exe_inside = !entry.sideload
+                    && !dir_key.isEmpty()
+                    && !alias_exe.isEmpty()
+                    && (alias_exe == dir_key || alias_exe.startsWith(dir_key + QLatin1Char('/')));
+                if (!same_dir && !same_exe && !exe_inside)
+                    continue;
+                if (!kept || (!entry.sideload && kept->sideload))
+                    kept = &entry;
+                if (kept && !kept->sideload)
+                    break;
+            }
+        }
+        if (!kept)
+            continue;
+        alias.kept_id = kept->id;
+        alias.kept_exe = kept->exe;
+        alias.kept_install_dir = kept->install_dir;
     }
 }
 
@@ -1417,8 +1548,8 @@ std::vector<GogEntry> find_game_entries(
     }
 
     append_heroic_entries(entries, options, log_tag);
-    collapse_sideload_entries(entries);
     std::vector<SideloadHistoryAlias> dropped_aliases;
+    collapse_sideload_entries(entries, dropped_aliases);
     drop_sideloads_already_listed(entries, dropped_aliases);
     dedupe_entries_by_gog_id(entries);
     retarget_sideload_history_aliases(entries, dropped_aliases);
@@ -1478,9 +1609,6 @@ HashMap<QString, model::Game*> register_game_entries(
                 sctx.game_add_to(*game_ptr, collection);
                 file_ptr = sctx.gamefile_by_uri(gog_uri);
             }
-            if (gogentry.sideload && already_registered)
-                continue;
-
             // Sideload paths stay off the shared filepath map. ES2 and Logiqx scan
             // later and would otherwise adopt this GOG entry when a ROM path matches.
             if (file_ptr && !gogentry.sideload) {
@@ -1489,8 +1617,16 @@ HashMap<QString, model::Game*> register_game_entries(
                 if (!gogentry.install_dir.isEmpty())
                     sctx.game_add_filepath_alias(*file_ptr, ::clean_abs_path(QFileInfo(gogentry.install_dir)));
             }
+            if (file_ptr) {
+                for (const SideloadHistoryAlias& alias : history_aliases) {
+                    if (!alias.kept_id.isEmpty() && alias.kept_id == gogentry.id)
+                        sctx.game_add_uri_alias(*file_ptr, alias.sideload_uri);
+                }
+            }
             if (!gogentry.sideload)
                 apply_sideload_history_aliases(gogentry, file_ptr, history_aliases, sctx);
+            if (gogentry.sideload && already_registered)
+                continue;
         } else {
             QFileInfo finfo(gogentry.exe);
             QString path = ::clean_abs_path(finfo);
