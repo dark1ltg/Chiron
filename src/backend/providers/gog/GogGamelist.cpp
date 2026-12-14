@@ -142,6 +142,9 @@ void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
     // Same executable path means the same Heroic/Dark1HGL import. The folder is
     // the directory of that executable. A shared folder alone is not enough,
     // because two different games can live in one folder.
+    // Launch-URL entries with no local executable use a placeholder, not a path.
+    if (entry.exe.isEmpty() || !QFileInfo(entry.exe).isAbsolute())
+        return;
     const QString exe_key = canonical_file_key(entry.exe);
     if (exe_key.isEmpty())
         return;
@@ -205,6 +208,21 @@ QString normalize_install_path(QString path)
 {
     path.replace(QLatin1Char('\\'), QLatin1Char('/'));
     return QDir::cleanPath(path);
+}
+
+QString sideload_folder_for_exe(const QString& exe, const QString& stored_folder)
+{
+    // The game folder is the folder of the absolute executable Heroic points at.
+    // A relative path must not be turned into a folder under the process cwd.
+    if (!exe.isEmpty() && QFileInfo(exe).isAbsolute()) {
+        const QString cleaned = normalize_install_path(exe);
+        if ((!stored_folder.isEmpty() && cleaned == stored_folder) || QFileInfo(cleaned).isDir())
+            return cleaned;
+        return QFileInfo(cleaned).absolutePath();
+    }
+    if (!stored_folder.isEmpty() && QFileInfo(stored_folder).isAbsolute())
+        return stored_folder;
+    return {};
 }
 
 bool json_truthy(const QJsonValue& value)
@@ -1099,22 +1117,29 @@ void append_heroic_entries(
             // path and uses the executable's folder. Do not invent a folder under
             // the launcher config directory.
             QString exe = normalize_install_path(install.value(QLatin1String("executable")).toString());
-            if (!exe.isEmpty() && !QFileInfo(exe).isAbsolute() && !folder.isEmpty())
+            if (!exe.isEmpty()
+                && !QFileInfo(exe).isAbsolute()
+                && !folder.isEmpty()
+                && QFileInfo(folder).isAbsolute()) {
                 exe = normalize_install_path(folder + QChar('/') + exe);
+            }
 
             const QString browser_url = obj.value(QLatin1String("browserUrl")).toString().trimmed();
             const QString launch_url = obj.value(QLatin1String("launchUrl")).toString().trimmed();
             const bool helper_can_launch = !browser_url.isEmpty() || !launch_url.isEmpty();
-            const bool has_local_exe = !exe.isEmpty();
-            if (exe.isEmpty() && !helper_can_launch)
+            if (exe.isEmpty() && !helper_can_launch && folder.isEmpty())
                 continue;
             if (exe.isEmpty() && !folder.isEmpty())
                 exe = folder;
+            if (exe.isEmpty() && !helper_can_launch)
+                continue;
 
             // Keep the library entry when the executable is on an unmounted drive,
             // matching Heroic GOG installs. The URI stays stable so favorites and
             // play time survive until the drive comes back.
             // A launch URL does not hide a missing local executable.
+            // A relative path is not checked against the process working directory.
+            const bool has_local_exe = !exe.isEmpty() && QFileInfo(exe).isAbsolute();
             const bool path_missing = has_local_exe && !QFileInfo::exists(exe);
             if (path_missing) {
                 Log::warning(log_tag, LOGMSG(
@@ -1134,13 +1159,7 @@ void append_heroic_entries(
             if (name.isEmpty())
                 name = app_name;
 
-            QString install_dir;
-            if (!folder.isEmpty() && (exe.isEmpty() || exe == folder)) {
-                install_dir = folder;
-            } else if (!exe.isEmpty()) {
-                const QFileInfo exe_info(exe);
-                install_dir = exe_info.isDir() ? normalize_install_path(exe) : exe_info.absolutePath();
-            }
+            const QString install_dir = sideload_folder_for_exe(exe, folder);
             // A launch URL can have no local path. Keep the entry launchable
             // without treating the launcher config directory as the game folder.
             if (exe.isEmpty() && helper_can_launch)
@@ -1200,8 +1219,8 @@ void collapse_sideload_entries(
         }
         GogEntry& existing = out[it->second];
         add_sideload_path_keys(out_keys[it->second], entry);
-        const bool entry_ok = QFileInfo::exists(entry.exe);
-        const bool existing_ok = QFileInfo::exists(existing.exe);
+        const bool entry_ok = QFileInfo(entry.exe).isAbsolute() && QFileInfo::exists(entry.exe);
+        const bool existing_ok = QFileInfo(existing.exe).isAbsolute() && QFileInfo::exists(existing.exe);
         if (entry_ok && !existing_ok)
             existing = std::move(entry);
     }
@@ -1235,8 +1254,8 @@ void collapse_sideload_entries(
             continue;
         }
         GogEntry& existing = merged[match];
-        const bool entry_ok = QFileInfo::exists(entry.exe);
-        const bool existing_ok = QFileInfo::exists(existing.exe);
+        const bool entry_ok = QFileInfo(entry.exe).isAbsolute() && QFileInfo::exists(entry.exe);
+        const bool existing_ok = QFileInfo(existing.exe).isAbsolute() && QFileInfo::exists(existing.exe);
         if (entry_ok && !existing_ok) {
             remember_sideload_alias(history_aliases, existing, entry);
             existing = std::move(entry);

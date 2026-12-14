@@ -54,7 +54,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 14;
+constexpr int CACHE_SCHEMA_VERSION = 15;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -379,20 +379,29 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                 if (!app_name.isEmpty())
                     add_expected_file_fingerprint(out, cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
 
-                if (!executable.isEmpty() && !QFileInfo(executable).isAbsolute() && !folder.isEmpty())
+                if (!executable.isEmpty()
+                    && !QFileInfo(executable).isAbsolute()
+                    && !folder.isEmpty()
+                    && QFileInfo(folder).isAbsolute()) {
                     executable = QDir(folder).absoluteFilePath(executable);
+                }
 
                 QString location;
-                if (!executable.isEmpty()) {
+                if (!executable.isEmpty() && QFileInfo(executable).isAbsolute()) {
                     const QFileInfo exe_info(executable);
-                    location = exe_info.isDir() ? exe_info.absoluteFilePath() : exe_info.absolutePath();
-                } else if (!folder.isEmpty()) {
+                    if ((!folder.isEmpty() && QDir::cleanPath(executable) == QDir::cleanPath(folder))
+                        || exe_info.isDir()) {
+                        location = exe_info.absoluteFilePath();
+                    } else {
+                        location = exe_info.absolutePath();
+                    }
+                } else if (!folder.isEmpty() && QFileInfo(folder).isAbsolute()) {
                     location = folder;
                 }
                 if (!location.isEmpty())
                     install_dirs.append(QDir::cleanPath(location));
 
-                if (!executable.isEmpty())
+                if (!executable.isEmpty() && QFileInfo(executable).isAbsolute())
                     tracked_install_files.append(QFileInfo(executable).absoluteFilePath());
 
                 const QStringList art_paths {
@@ -410,10 +419,10 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                         : art_path;
                     local.replace(QLatin1Char('\\'), QLatin1Char('/'));
                     if (!local.isEmpty() && !QFileInfo(local).isAbsolute()) {
-                        if (!folder.isEmpty())
-                            local = QDir(folder).absoluteFilePath(local);
+                        if (!location.isEmpty())
+                            local = QDir(location).absoluteFilePath(local);
                         else
-                            local = QDir(cleaned).absoluteFilePath(local);
+                            continue;
                     }
                     if (QFileInfo(local).isAbsolute())
                         add_expected_file_fingerprint(out, QFileInfo(local).absoluteFilePath());
