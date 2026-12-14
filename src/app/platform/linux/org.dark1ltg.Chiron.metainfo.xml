@@ -11,6 +11,12 @@
   </description>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.15" date="2026-12-13">
+      <description>
+        <p>Heroic and Dark1HGL games added by hand are imported into the GOG collection, stay listed when their drive is unplugged, and keep their favorites and play time when they match an existing GOG install.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.15</url>
+    </release>
     <release version="0.2.14" date="2026-12-13">
       <description>
         <p>Documentation and command-line help now match the current GOG launch rules, portable-mode log paths, and Chiron naming.</p>
