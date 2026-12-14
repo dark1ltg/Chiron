@@ -351,19 +351,31 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
             for (const QJsonValue& val : sideload_games) {
                 const QJsonObject item = val.toObject();
                 const QJsonObject install = item.value(QStringLiteral("install")).toObject();
+                QString folder = item.value(QStringLiteral("folder_name")).toString().trimmed();
+                if (folder.isEmpty())
+                    folder = install.value(QStringLiteral("install_path")).toString().trimmed();
+                folder.replace(QLatin1Char('\\'), QLatin1Char('/'));
+
                 QString executable = install.value(QStringLiteral("executable")).toString().trimmed();
+                executable.replace(QLatin1Char('\\'), QLatin1Char('/'));
+
+                QString location = folder;
+                if (location.isEmpty() && !executable.isEmpty()) {
+                    const QFileInfo exe_fi(executable);
+                    location = exe_fi.isAbsolute()
+                        ? exe_fi.absolutePath()
+                        : QString();
+                }
+                if (!location.isEmpty())
+                    install_dirs.append(QDir::cleanPath(location));
+
                 if (executable.isEmpty())
                     continue;
-                executable.replace(QLatin1Char('\\'), QLatin1Char('/'));
                 const QFileInfo exe_fi(executable);
                 if (exe_fi.isAbsolute()) {
                     tracked_install_files.append(exe_fi.absoluteFilePath());
-                } else {
-                    QString folder = item.value(QStringLiteral("folder_name")).toString().trimmed();
-                    if (folder.isEmpty())
-                        folder = install.value(QStringLiteral("install_path")).toString().trimmed();
-                    if (!folder.isEmpty())
-                        tracked_install_files.append(QDir(folder).absoluteFilePath(executable));
+                } else if (!folder.isEmpty()) {
+                    tracked_install_files.append(QDir(folder).absoluteFilePath(executable));
                 }
             }
         }

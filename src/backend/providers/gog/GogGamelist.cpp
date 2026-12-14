@@ -973,11 +973,16 @@ void append_heroic_entries(
                 continue;
             if (!QFileInfo(exe).isAbsolute() && !folder.isEmpty())
                 exe = normalize_install_path(folder + QChar('/') + exe);
-            if (!QFileInfo::exists(exe)) {
+
+            // Keep the library entry when the executable is on an unmounted drive,
+            // matching Heroic GOG installs. The URI stays stable so favorites and
+            // play time survive until the drive comes back.
+            const bool path_missing = !QFileInfo::exists(exe);
+            if (path_missing) {
                 Log::warning(log_tag, LOGMSG(
-                    "Sideloaded game `%1` is missing its executable at `%2`; skipping.")
+                    "Sideloaded game `%1` is missing at `%2` (drive unmounted?). "
+                    "Keeping the entry; launch may fail until the path is available.")
                     .arg(app_name, exe));
-                continue;
             }
 
             const QString dedupe_key = QLatin1String("sideload|") % app_name % QChar('|') % exe;
@@ -992,7 +997,7 @@ void append_heroic_entries(
                 name = app_name;
 
             QString install_dir = folder;
-            if (install_dir.isEmpty() || !QFileInfo(install_dir).isDir())
+            if (install_dir.isEmpty())
                 install_dir = QFileInfo(exe).absolutePath();
 
             GogEntry entry {

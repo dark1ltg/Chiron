@@ -38,7 +38,7 @@ Grab the latest AppImage (and the matching full source archive) from [Releases](
 
 ### GOG settings
 
-Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available). Games imported by hand into Heroic or Dark1HGL are read from that profile’s `sideload_apps/library.json`, listed in the GOG collection, and launched through the same helper.
+Chiron picks up GOG games from `~/GOG Games` and from Heroic or Dark1HGL automatically (including Flatpak Heroic when the host `flatpak` CLI is available). Games imported by hand into Heroic or Dark1HGL are read from that profile’s `sideload_apps/library.json`, listed in the GOG collection, and launched through the same helper. Those games can live on any drive, including an external drive. If that drive is unplugged, the game stays in the library and its favorite and play time are kept until the drive comes back.
 
 Before a Heroic or Dark1HGL launch, Chiron closes an already-open helper for that profile so the headless launch owns the session and returns you to Chiron when the game exits. If that helper is still busy with a running game, a download, or a cloud save sync, Chiron refuses the launch and leaves the helper alone.
 
