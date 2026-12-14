@@ -54,7 +54,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 12;
+constexpr int CACHE_SCHEMA_VERSION = 13;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -378,24 +378,6 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                 const QString app_name = item.value(QStringLiteral("app_name")).toString().trimmed();
                 if (!app_name.isEmpty())
                     add_expected_file_fingerprint(out, cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
-
-                QString target_exe;
-                if (!app_name.isEmpty()) {
-                    QFile config_file(cleaned + QStringLiteral("/GamesConfig/") + app_name + QStringLiteral(".json"));
-                    if (config_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                        const QJsonDocument config_doc = QJsonDocument::fromJson(config_file.readAll());
-                        if (config_doc.isObject()) {
-                            const QJsonObject config_obj = config_doc.object();
-                            const QJsonObject settings = config_obj.value(app_name).isObject()
-                                ? config_obj.value(app_name).toObject()
-                                : config_obj;
-                            target_exe = settings.value(QStringLiteral("targetExe")).toString().trimmed();
-                            target_exe.replace(QLatin1Char('\\'), QLatin1Char('/'));
-                        }
-                    }
-                }
-                if (!target_exe.isEmpty())
-                    executable = target_exe;
 
                 if (!executable.isEmpty() && !QFileInfo(executable).isAbsolute()) {
                     if (!folder.isEmpty())

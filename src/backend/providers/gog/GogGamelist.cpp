@@ -139,9 +139,9 @@ bool path_is_inside_dir(const QString& path_key, const QString& dir_key)
 
 void add_sideload_path_keys(SideloadPathKeys& keys, const GogEntry& entry)
 {
-    // Identity is the launch target Heroic/Dark1HGL was given: targetExe when
-    // set, otherwise the sideload executable. A shared folder_name is not enough,
-    // because two different games can live in one folder.
+    // A manual import is whatever executable and folder the user configured in
+    // Heroic/Dark1HGL. Use that sideload record. A shared folder alone is not
+    // enough, because two different games can live in one folder.
     const QString exe_key = canonical_file_key(entry.exe);
     if (exe_key.isEmpty())
         return;
@@ -929,26 +929,6 @@ QString resolve_sideload_path(QString path, const QString& folder, const QString
     return path;
 }
 
-QString read_sideload_target_exe(const QString& root, const QString& app_name)
-{
-    if (root.isEmpty() || app_name.isEmpty())
-        return {};
-
-    QFile file(root + QStringLiteral("/GamesConfig/") % app_name % QStringLiteral(".json"));
-    if (!file.open(QFile::ReadOnly | QFile::Text))
-        return {};
-
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-        return {};
-
-    const QJsonObject root_obj = doc.object();
-    const QJsonObject settings = root_obj.value(app_name).isObject()
-        ? root_obj.value(app_name).toObject()
-        : root_obj;
-    return settings.value(QLatin1String("targetExe")).toString().trimmed();
-}
-
 QString sideload_asset_uri(const QString& raw, const QString& folder, const QString& root)
 {
     const QString path = raw.trimmed();
@@ -1115,12 +1095,10 @@ void append_heroic_entries(
             if (folder.isEmpty())
                 folder = normalize_install_path(install.value(QLatin1String("install_path")).toString());
 
+            // Use the executable and folder stored on the sideload record. That
+            // is the path the user configured when the game was imported.
             QString exe = resolve_sideload_path(
                 install.value(QLatin1String("executable")).toString(), folder, root);
-            const QString target_exe = resolve_sideload_path(
-                read_sideload_target_exe(root, app_name), folder, root);
-            if (!target_exe.isEmpty())
-                exe = target_exe;
 
             const QString browser_url = obj.value(QLatin1String("browserUrl")).toString().trimmed();
             const QString launch_url = obj.value(QLatin1String("launchUrl")).toString().trimmed();
@@ -1267,8 +1245,9 @@ bool sideload_matches_gog_dir(const GogEntry& sideload, const QString& gog_dir)
 {
     if (gog_dir.isEmpty())
         return false;
-    // Drop the sideload only when the launch target Heroic was given is this
-    // GOG install. A matching folder_name alone can belong to a different game.
+    // Drop the sideload only when the executable configured on that Heroic
+    // record is this GOG install. A matching folder_name alone can belong to a
+    // different game.
     const QString exe_key = canonical_file_key(sideload.exe);
     return path_is_inside_dir(exe_key, gog_dir);
 }
