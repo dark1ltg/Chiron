@@ -29,6 +29,7 @@
 #include "utils/MoveOnly.h"
 #include "utils/PathTools.h"
 
+#include <QDate>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -36,6 +37,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonValue>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QSet>
 #include <QSettings>
@@ -56,8 +59,19 @@ struct GogEntry {
     QString launch_cmd;
     QString workdir;
     QString install_dir;
+    QString config_root;
     QString art_cover;
     QString art_square;
+    QString art_logo;
+    QString art_background;
+    QString summary;
+    QString description;
+    QString developer;
+    QString publisher;
+    QStringList genres;
+    QStringList screenshots;
+    QDate release_date;
+    float rating = 0.f;
     bool sideload = false;
 
     GogEntry(QString id, QString name, QString exe, QString launch_cmd, QString workdir, QString install_dir = QString())
@@ -958,6 +972,317 @@ QJsonArray read_sideload_games(const QString& library_path)
     return {};
 }
 
+void append_unique_trimmed(QStringList& into, const QString& value)
+{
+    const QString trimmed = value.trimmed();
+    if (trimmed.isEmpty() || into.contains(trimmed))
+        return;
+    into.append(trimmed);
+}
+
+void append_unique_list(QStringList& into, const QStringList& values)
+{
+    for (const QString& value : values)
+        append_unique_trimmed(into, value);
+}
+
+QStringList split_name_list(const QString& raw)
+{
+    QStringList out;
+    const QStringList parts = raw.split(QRegularExpression(QStringLiteral("[,;/|]")), Qt::SkipEmptyParts);
+    for (const QString& part : parts)
+        append_unique_trimmed(out, part);
+    return out;
+}
+
+QStringList string_list_from_json(const QJsonValue& value)
+{
+    QStringList out;
+    if (value.isArray()) {
+        for (const QJsonValue& entry : value.toArray()) {
+            if (entry.isString())
+                append_unique_trimmed(out, entry.toString());
+            else if (entry.isObject()) {
+                const QJsonObject obj = entry.toObject();
+                const QString name = obj.value(QLatin1String("name")).toString();
+                if (!name.isEmpty())
+                    append_unique_trimmed(out, name);
+                else
+                    append_unique_trimmed(out, obj.value(QLatin1String("*")).toString());
+            }
+        }
+        return out;
+    }
+    if (value.isString())
+        return split_name_list(value.toString());
+    return out;
+}
+
+// Match Heroic/Dark1HGL removeSpecialcharacters() so wiki cache keys line up.
+QString heroic_wiki_title_key(QString title)
+{
+    static const QRegularExpression specials(
+        QStringLiteral(R"([:|/|*|?|<|>|\\|&|{|}|%|$|@|`|!|™|+|'|"|®])"));
+    return title.replace(specials, QString());
+}
+
+QDate parse_heroic_release_date(QString raw)
+{
+    raw = raw.trimmed();
+    if (raw.isEmpty())
+        return {};
+
+    // "Windows: 15 May 2018" / "PC: May 15, 2018"
+    const int colon = raw.indexOf(QLatin1Char(':'));
+    if (colon >= 0 && colon + 1 < raw.size())
+        raw = raw.mid(colon + 1).trimmed();
+
+    QDate date = QDate::fromString(raw, Qt::ISODate);
+    if (date.isValid())
+        return date;
+
+    const QStringList formats = {
+        QStringLiteral("yyyy-MM-dd"),
+        QStringLiteral("dd MMM yyyy"),
+        QStringLiteral("d MMM yyyy"),
+        QStringLiteral("MMMM d, yyyy"),
+        QStringLiteral("MMM d, yyyy"),
+        QStringLiteral("d MMMM yyyy"),
+        QStringLiteral("MMMM d yyyy"),
+        QStringLiteral("yyyy"),
+    };
+    const QLocale english(QLocale::English);
+    for (const QString& format : formats) {
+        date = english.toDate(raw, format);
+        if (date.isValid())
+            return date;
+        date = QDate::fromString(raw, format);
+        if (date.isValid())
+            return date;
+    }
+    return {};
+}
+
+float parse_heroic_rating(const QJsonValue& value)
+{
+    bool ok = false;
+    double score = 0.0;
+    if (value.isDouble()) {
+        score = value.toDouble();
+        ok = true;
+    } else if (value.isString()) {
+        QString raw = value.toString().trimmed();
+        if (raw.endsWith(QLatin1Char('%')))
+            raw.chop(1);
+        score = raw.toDouble(&ok);
+    }
+    if (!ok || score <= 0.0)
+        return 0.f;
+    if (score > 1.0 && score <= 10.0)
+        score /= 10.0;
+    else if (score > 10.0)
+        score /= 100.0;
+    return static_cast<float>(qBound(0.0, score, 1.0));
+}
+
+void fill_entry_metadata_from_gameinfo(GogEntry& entry, const QJsonObject& obj, const QString& root)
+{
+    entry.config_root = root;
+
+    const QJsonObject extra = obj.value(QLatin1String("extra")).toObject();
+    const QJsonObject about = extra.value(QLatin1String("about")).toObject();
+
+    QString description = obj.value(QLatin1String("description")).toString().trimmed();
+    if (description.isEmpty())
+        description = about.value(QLatin1String("description")).toString().trimmed();
+    if (!description.isEmpty())
+        entry.description = providers::html_to_plain_text(description);
+
+    QString summary = about.value(QLatin1String("shortDescription")).toString().trimmed();
+    if (summary.isEmpty())
+        summary = obj.value(QLatin1String("summary")).toString().trimmed();
+    if (!summary.isEmpty())
+        entry.summary = providers::html_to_plain_text(summary);
+    else if (!entry.description.isEmpty())
+        entry.summary = entry.description.section(QChar('\n'), 0, 0).trimmed();
+
+    if (entry.developer.isEmpty())
+        entry.developer = obj.value(QLatin1String("developer")).toString().trimmed();
+    if (entry.publisher.isEmpty())
+        entry.publisher = obj.value(QLatin1String("publisher")).toString().trimmed();
+
+    append_unique_list(entry.genres, string_list_from_json(extra.value(QLatin1String("genres"))));
+    append_unique_list(entry.genres, string_list_from_json(obj.value(QLatin1String("genres"))));
+
+    if (!entry.release_date.isValid()) {
+        QDate release = parse_heroic_release_date(extra.value(QLatin1String("releaseDate")).toString());
+        if (!release.isValid())
+            release = parse_heroic_release_date(obj.value(QLatin1String("release_date")).toString());
+        if (!release.isValid())
+            release = parse_heroic_release_date(obj.value(QLatin1String("releaseDate")).toString());
+        if (release.isValid())
+            entry.release_date = release;
+    }
+
+    if (entry.rating <= 0.f) {
+        float rating = parse_heroic_rating(extra.value(QLatin1String("score")));
+        if (rating <= 0.f)
+            rating = parse_heroic_rating(obj.value(QLatin1String("rating")));
+        if (rating > 0.f)
+            entry.rating = rating;
+    }
+
+    if (entry.art_cover.isEmpty())
+        entry.art_cover = obj.value(QLatin1String("art_cover")).toString().trimmed();
+    if (entry.art_cover.isEmpty())
+        entry.art_cover = extra.value(QLatin1String("cover")).toString().trimmed();
+    if (entry.art_square.isEmpty())
+        entry.art_square = obj.value(QLatin1String("art_square")).toString().trimmed();
+    if (entry.art_logo.isEmpty())
+        entry.art_logo = obj.value(QLatin1String("art_logo")).toString().trimmed();
+    if (entry.art_background.isEmpty())
+        entry.art_background = obj.value(QLatin1String("art_background")).toString().trimmed();
+    if (entry.art_background.isEmpty())
+        entry.art_background = extra.value(QLatin1String("background")).toString().trimmed();
+
+    const QJsonArray shots = extra.value(QLatin1String("screenshots")).toArray();
+    for (const QJsonValue& shot_val : shots) {
+        QString url;
+        if (shot_val.isString())
+            url = shot_val.toString().trimmed();
+        else if (shot_val.isObject())
+            url = shot_val.toObject().value(QLatin1String("full")).toString().trimmed();
+        append_unique_trimmed(entry.screenshots, url);
+    }
+}
+
+QJsonObject load_heroic_wiki_cache(const QString& root)
+{
+    // Heroic and Dark1HGL both keep wiki extras under store_cache/wikigameinfo.json.
+    const QString path = root + QStringLiteral("/store_cache/wikigameinfo.json");
+    QFile file(path);
+    if (!file.open(QFile::ReadOnly | QFile::Text))
+        return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    return doc.isObject() ? doc.object() : QJsonObject {};
+}
+
+void enrich_entry_from_wiki_cache(GogEntry& entry, const QJsonObject& wiki_cache)
+{
+    if (wiki_cache.isEmpty() || entry.name.isEmpty())
+        return;
+
+    const QStringList keys = {
+        heroic_wiki_title_key(entry.name),
+        entry.name,
+    };
+    QJsonObject wiki;
+    for (const QString& key : keys) {
+        if (key.isEmpty())
+            continue;
+        const QJsonValue value = wiki_cache.value(key);
+        if (value.isObject()) {
+            wiki = value.toObject();
+            break;
+        }
+    }
+    if (wiki.isEmpty())
+        return;
+
+    const QJsonObject pcgw = wiki.value(QLatin1String("pcgamingwiki")).toObject();
+    if (!pcgw.isEmpty()) {
+        append_unique_list(entry.genres, string_list_from_json(pcgw.value(QLatin1String("genres"))));
+        if (!entry.release_date.isValid()) {
+            for (const QJsonValue& date_val : pcgw.value(QLatin1String("releaseDate")).toArray()) {
+                const QDate date = parse_heroic_release_date(date_val.toString());
+                if (date.isValid()) {
+                    entry.release_date = date;
+                    break;
+                }
+            }
+        }
+        if (entry.art_cover.isEmpty())
+            entry.art_cover = pcgw.value(QLatin1String("cover")).toString().trimmed();
+    }
+
+    const QJsonObject scores = wiki.value(QLatin1String("scores")).toObject();
+    if (entry.rating <= 0.f && !scores.isEmpty()) {
+        for (const QString& key : { QStringLiteral("metacritic"), QStringLiteral("opencritic") }) {
+            const float rating = parse_heroic_rating(
+                scores.value(key).toObject().value(QLatin1String("score")));
+            if (rating > 0.f) {
+                entry.rating = rating;
+                break;
+            }
+        }
+    }
+}
+
+void absorb_sideload_metadata(GogEntry& into, const GogEntry& from)
+{
+    if (into.summary.isEmpty() && !from.summary.isEmpty())
+        into.summary = from.summary;
+    if (into.description.isEmpty() && !from.description.isEmpty())
+        into.description = from.description;
+    if (into.developer.isEmpty() && !from.developer.isEmpty())
+        into.developer = from.developer;
+    if (into.publisher.isEmpty() && !from.publisher.isEmpty())
+        into.publisher = from.publisher;
+    if (!into.release_date.isValid() && from.release_date.isValid())
+        into.release_date = from.release_date;
+    if (into.rating <= 0.f && from.rating > 0.f)
+        into.rating = from.rating;
+    if (into.art_cover.isEmpty() && !from.art_cover.isEmpty())
+        into.art_cover = from.art_cover;
+    if (into.art_square.isEmpty() && !from.art_square.isEmpty())
+        into.art_square = from.art_square;
+    if (into.art_logo.isEmpty() && !from.art_logo.isEmpty())
+        into.art_logo = from.art_logo;
+    if (into.art_background.isEmpty() && !from.art_background.isEmpty())
+        into.art_background = from.art_background;
+    if (into.config_root.isEmpty() && !from.config_root.isEmpty())
+        into.config_root = from.config_root;
+    append_unique_list(into.genres, from.genres);
+    append_unique_list(into.screenshots, from.screenshots);
+}
+
+void apply_launcher_metadata_to_game(model::Game& game, const GogEntry& entry)
+{
+    if (!entry.summary.isEmpty() && game.summary().isEmpty())
+        game.setSummary(entry.summary);
+    if (!entry.description.isEmpty() && game.description().isEmpty())
+        game.setDescription(entry.description);
+    if (entry.release_date.isValid() && !game.releaseDate().isValid())
+        game.setReleaseDate(entry.release_date);
+    if (entry.rating > 0.f && game.rating() <= 0.f)
+        game.setRating(entry.rating);
+
+    for (const QString& developer : split_name_list(entry.developer))
+        append_unique_trimmed(game.developerList(), developer);
+    for (const QString& publisher : split_name_list(entry.publisher))
+        append_unique_trimmed(game.publisherList(), publisher);
+    append_unique_list(game.genreList(), entry.genres);
+
+    model::Assets& assets = game.assetsMut();
+    const QString root = entry.config_root;
+    const QString folder = entry.install_dir;
+    const auto add_asset = [&](AssetType type, const QString& raw) {
+        const QString uri = sideload_asset_uri(raw, folder, root);
+        if (!uri.isEmpty())
+            assets.add_uri(type, uri);
+    };
+
+    add_asset(AssetType::BOX_FRONT, entry.art_cover);
+    add_asset(AssetType::UI_TILE, entry.art_square);
+    add_asset(AssetType::UI_STEAMGRID, entry.art_square);
+    if (entry.art_cover.isEmpty())
+        add_asset(AssetType::BOX_FRONT, entry.art_square);
+    add_asset(AssetType::LOGO, entry.art_logo);
+    add_asset(AssetType::BACKGROUND, entry.art_background);
+    for (const QString& shot : entry.screenshots)
+        add_asset(AssetType::SCREENSHOT, shot);
+}
+
 void append_heroic_entries(
     std::vector<GogEntry>& entries,
     const HashMap<QString, std::vector<QString>>& options,
@@ -1080,6 +1405,10 @@ void append_heroic_entries(
         }
 
         int added_sideloads = 0;
+        // Same GameInfo shape for Heroic and Dark1HGL sideload libraries.
+        const QJsonObject wiki_cache = sideloads.isEmpty()
+            ? QJsonObject {}
+            : load_heroic_wiki_cache(root);
         for (const QJsonValue& value : sideloads) {
             const QJsonObject obj = value.toObject();
             if (obj.isEmpty())
@@ -1168,8 +1497,8 @@ void append_heroic_entries(
                 std::move(install_dir),
             };
             entry.sideload = true;
-            entry.art_cover = obj.value(QLatin1String("art_cover")).toString().trimmed();
-            entry.art_square = obj.value(QLatin1String("art_square")).toString().trimmed();
+            fill_entry_metadata_from_gameinfo(entry, obj, root);
+            enrich_entry_from_wiki_cache(entry, wiki_cache);
             entries.emplace_back(std::move(entry));
             added_sideloads++;
         }
@@ -1222,13 +1551,18 @@ void collapse_sideload_entries(
         const bool entry_ok = QFileInfo(entry.exe).isAbsolute() && QFileInfo::exists(entry.exe);
         const bool existing_ok = QFileInfo(existing.exe).isAbsolute() && QFileInfo::exists(existing.exe);
         if (entry_ok && !existing_ok) {
+            // Keep whichever launcher still has a usable path, but pull in any
+            // richer Heroic/Dark1HGL metadata from the discarded copy.
+            absorb_sideload_metadata(entry, existing);
             existing = std::move(entry);
             if (same_path)
                 absorb_sideload_path_keys(out_keys[it->second], incoming_keys);
             else
                 out_keys[it->second] = std::move(incoming_keys);
-        } else if (same_path) {
-            absorb_sideload_path_keys(out_keys[it->second], incoming_keys);
+        } else {
+            absorb_sideload_metadata(existing, entry);
+            if (same_path)
+                absorb_sideload_path_keys(out_keys[it->second], incoming_keys);
         }
     }
 
@@ -1264,9 +1598,11 @@ void collapse_sideload_entries(
         const bool existing_ok = QFileInfo(existing.exe).isAbsolute() && QFileInfo::exists(existing.exe);
         if (entry_ok && !existing_ok) {
             remember_sideload_alias(history_aliases, existing, entry);
+            absorb_sideload_metadata(entry, existing);
             existing = std::move(entry);
         } else {
             remember_sideload_alias(history_aliases, entry, existing);
+            absorb_sideload_metadata(existing, entry);
         }
         absorb_sideload_path_keys(merged_keys[match], out_keys[i]);
     }
@@ -1671,18 +2007,8 @@ HashMap<QString, model::Game*> register_game_entries(
             .setLaunchCmd(gogentry.launch_cmd)
             .setLaunchWorkdir(gogentry.workdir);
 
-        if (gogentry.sideload) {
-            const QString cover = sideload_asset_uri(gogentry.art_cover, gogentry.install_dir, QString());
-            const QString square = sideload_asset_uri(gogentry.art_square, gogentry.install_dir, QString());
-            if (!cover.isEmpty())
-                game_ptr->assetsMut().add_uri(AssetType::BOX_FRONT, cover);
-            if (!square.isEmpty()) {
-                game_ptr->assetsMut().add_uri(AssetType::UI_TILE, square);
-                game_ptr->assetsMut().add_uri(AssetType::UI_STEAMGRID, square);
-                if (cover.isEmpty())
-                    game_ptr->assetsMut().add_uri(AssetType::BOX_FRONT, square);
-            }
-        }
+        if (gogentry.sideload)
+            apply_launcher_metadata_to_game(*game_ptr, gogentry);
 
         if (looks_numeric_gog_id(gogentry.id))
             gogid_map.emplace(gogentry.id, game_ptr);
