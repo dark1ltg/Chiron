@@ -4,6 +4,20 @@ All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
 
+## [0.2.17] — 2026-12-15
+
+Hand-imported Heroic and Dark1HGL games bring their launcher metadata into Chiron.
+
+### Added
+
+- Descriptions, summaries, developers, publishers, genres, release dates, ratings, logos, backgrounds, and screenshots are read from each Heroic or Dark1HGL sideload library entry.
+- Missing fields are filled from that profile’s wiki cache when present.
+- When the same hand-imported game exists in both launchers, Chiron keeps the usable launch path and merges the richer metadata.
+
+### Fixed
+
+- The library cache schema was raised so an older listing without sideload metadata is rebuilt on the next start.
+
 ## [0.2.16] — 2026-12-13
 
 Hand-imported Heroic and Dark1HGL games are listed from the executable path stored on that record.

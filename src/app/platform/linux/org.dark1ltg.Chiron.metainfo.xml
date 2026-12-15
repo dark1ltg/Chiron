@@ -7,10 +7,16 @@
   <summary>Linux game library frontend — AppImage for emulators, Steam, Lutris, and GOG</summary>
   <description>
     <p>Chiron is a Linux game library frontend. One AppImage to browse your collection and launch emulators, Steam and Lutris games, native titles, and GOG games—including Windows/Proton installs managed by Heroic or Dark1HGL, and games added by hand in those launchers.</p>
-    <p>Shipped as a Linux x86_64 AppImage alongside a full source archive. Discovers Heroic / Dark1HGL and Flatpak Heroic GOG libraries, including hand-imported sideloaded games, native ~/GOG Games start.sh installs, Steam (native and Flatpak), and Lutris (including Flatpak). A hand-imported game is listed from the executable path stored in that launcher, and its folder is the folder of that executable. Two hand-imported records are one game when they point at the same executable. The library stays listed when the launcher helper is missing, and launch needs that helper. A sideloaded game stays listed when its drive is unplugged. Ships the default Grid theme plus curated community themes; additional Pegasus-format themes are supported under ~/.config/chiron/themes.</p>
+    <p>Shipped as a Linux x86_64 AppImage alongside a full source archive. Discovers Heroic / Dark1HGL and Flatpak Heroic GOG libraries, including hand-imported sideloaded games, native ~/GOG Games start.sh installs, Steam (native and Flatpak), and Lutris (including Flatpak). A hand-imported game is listed from the executable path stored in that launcher, and its folder is the folder of that executable. Descriptions and other metadata from that launcher are imported too. Two hand-imported records are one game when they point at the same executable. The library stays listed when the launcher helper is missing, and launch needs that helper. A sideloaded game stays listed when its drive is unplugged. Ships the default Grid theme plus curated community themes; additional Pegasus-format themes are supported under ~/.config/chiron/themes.</p>
   </description>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.17" date="2026-12-15">
+      <description>
+        <p>Hand-imported Heroic and Dark1HGL games bring descriptions, summaries, developers, genres, release dates, ratings, and artwork from each launcher into Chiron, with wiki-cache fill-in and merged metadata when both launchers list the same game.</p>
+      </description>
+      <url>https://github.com/dark1ltg/Chiron/releases/tag/v0.2.17</url>
+    </release>
     <release version="0.2.16" date="2026-12-13">
       <description>
         <p>Hand-imported Heroic and Dark1HGL games are listed from the executable path stored on that record. Duplicates collapse only when they point at the same executable, and the library stays listed when the launcher helper is missing.</p>
