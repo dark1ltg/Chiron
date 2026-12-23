@@ -29,11 +29,13 @@
 #include "utils/MoveOnly.h"
 #include "utils/PathTools.h"
 
+#include <QCryptographicHash>
 #include <QDate>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -60,6 +62,7 @@ struct GogEntry {
     QString workdir;
     QString install_dir;
     QString config_root;
+    QString launcher_app_name;
     QString art_cover;
     QString art_square;
     QString art_logo;
@@ -942,20 +945,188 @@ QString resolve_sideload_path(QString path, const QString& folder, const QString
     return path;
 }
 
-QString sideload_asset_uri(const QString& raw, const QString& folder, const QString& root)
+void append_unique_path(QStringList& into, const QString& path)
 {
-    const QString path = raw.trimmed();
+    const QString cleaned = QDir::cleanPath(path);
+    if (cleaned.isEmpty() || into.contains(cleaned))
+        return;
+    into.append(cleaned);
+}
+
+// Dark1HGL/Heroic cache remote covers under images-cache, named by the SHA-256
+// of the exact URL string. appFolder is always <config>/heroic, while the
+// library itself can live in a sibling userData folder such as Dark1HGL.
+QStringList launcher_image_cache_dirs(const QString& preferred_root)
+{
+    QStringList dirs;
+    const auto add_root = [&](const QString& root) {
+        if (root.isEmpty())
+            return;
+        append_unique_path(dirs, root + QStringLiteral("/images-cache"));
+        append_unique_path(dirs, QFileInfo(root).absolutePath() + QStringLiteral("/heroic/images-cache"));
+    };
+    add_root(preferred_root);
+    for (const QString& root : heroic_config_roots())
+        add_root(root);
+    return dirs;
+}
+
+QString launcher_cached_image_uri(const QString& url, const QString& preferred_root)
+{
+    if (url.isEmpty())
+        return {};
+    const QByteArray digest = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex();
+    const QString file_name = QString::fromLatin1(digest);
+    for (const QString& dir : launcher_image_cache_dirs(preferred_root)) {
+        const QFileInfo cached(dir + QChar('/') + file_name);
+        if (cached.exists() && cached.isFile() && cached.size() > 0)
+            return QUrl::fromLocalFile(cached.absoluteFilePath()).toString();
+    }
+    return {};
+}
+
+QString local_file_uri(const QString& path)
+{
     if (path.isEmpty())
         return {};
-    if (path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
-        || path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)
-        || path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
-        return path;
-    }
-    const QString resolved = resolve_sideload_path(path, folder, root);
-    if (resolved.isEmpty() || !QFileInfo(resolved).isAbsolute())
+    const QFileInfo info(path);
+    if (!info.isAbsolute())
         return {};
-    return QUrl::fromLocalFile(QFileInfo(resolved).absoluteFilePath()).toString();
+    return QUrl::fromLocalFile(info.absoluteFilePath()).toString();
+}
+
+QString file_url_to_local_path(const QString& raw)
+{
+    const QUrl url(raw);
+    QString local = url.toLocalFile();
+    if (!local.isEmpty())
+        return local;
+
+    QString stripped = raw.trimmed();
+    if (stripped.startsWith(QLatin1String("file:"), Qt::CaseInsensitive))
+        stripped = stripped.mid(5);
+    while (stripped.startsWith(QLatin1String("//")))
+        stripped.remove(0, 1);
+    return QUrl::fromPercentEncoding(stripped.toUtf8());
+}
+
+QString sideload_asset_uri(const QString& raw, const QString& folder, const QString& root)
+{
+    QString path = raw.trimmed();
+    if (path.isEmpty())
+        return {};
+    if (path.startsWith(QLatin1String("//")))
+        path = QStringLiteral("https:") + path;
+
+    if (path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+        || path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+        const QString cached = launcher_cached_image_uri(path, root);
+        return cached.isEmpty() ? path : cached;
+    }
+
+    if (path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive))
+        return local_file_uri(file_url_to_local_path(path));
+
+    const QString resolved = resolve_sideload_path(path, folder, root);
+    return local_file_uri(resolved);
+}
+
+bool launcher_art_source_usable(const QString& raw, const QString& folder, const QString& root)
+{
+    const QString uri = sideload_asset_uri(raw, folder, root);
+    if (uri.isEmpty())
+        return false;
+    if (uri.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+        || uri.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+        return true;
+    }
+    const QUrl url(uri);
+    if (!url.isLocalFile())
+        return false;
+    const QFileInfo info(url.toLocalFile());
+    return info.exists() && info.isFile() && info.size() > 0;
+}
+
+QJsonObject read_json_object_file(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QFile::ReadOnly | QFile::Text))
+        return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    return doc.isObject() ? doc.object() : QJsonObject {};
+}
+
+QJsonObject load_launcher_game_overrides(const QString& root)
+{
+    // electron-store writes { "overrides": { "<appName>": { art_cover, art_square } } }.
+    const QJsonObject store = read_json_object_file(root + QStringLiteral("/store/game-overrides.json"));
+    const QJsonValue overrides = store.value(QLatin1String("overrides"));
+    if (overrides.isObject())
+        return overrides.toObject();
+    return store;
+}
+
+QHash<QString, QJsonObject> load_launcher_gog_library(const QString& root)
+{
+    QHash<QString, QJsonObject> games;
+    const QJsonObject store = read_json_object_file(root + QStringLiteral("/store_cache/gog_library.json"));
+    QJsonArray list = store.value(QLatin1String("games")).toArray();
+    if (list.isEmpty() && store.isEmpty()) {
+        QFile file(root + QStringLiteral("/store_cache/gog_library.json"));
+        if (file.open(QFile::ReadOnly | QFile::Text)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+            if (doc.isArray())
+                list = doc.array();
+        }
+    }
+    for (const QJsonValue& value : list) {
+        const QJsonObject game = value.toObject();
+        const QString app_name = game.value(QLatin1String("app_name")).toString().trimmed();
+        if (!app_name.isEmpty())
+            games.insert(app_name, game);
+    }
+    return games;
+}
+
+void fill_launcher_art_from_gameinfo(GogEntry& entry, const QJsonObject& obj)
+{
+    const QJsonObject extra = obj.value(QLatin1String("extra")).toObject();
+    if (entry.art_cover.isEmpty())
+        entry.art_cover = obj.value(QLatin1String("art_cover")).toString().trimmed();
+    if (entry.art_cover.isEmpty())
+        entry.art_cover = extra.value(QLatin1String("cover")).toString().trimmed();
+    if (entry.art_square.isEmpty())
+        entry.art_square = obj.value(QLatin1String("art_square")).toString().trimmed();
+    if (entry.art_logo.isEmpty())
+        entry.art_logo = obj.value(QLatin1String("art_logo")).toString().trimmed();
+    if (entry.art_logo.isEmpty())
+        entry.art_logo = obj.value(QLatin1String("art_icon")).toString().trimmed();
+    if (entry.art_background.isEmpty())
+        entry.art_background = obj.value(QLatin1String("art_background")).toString().trimmed();
+    if (entry.art_background.isEmpty())
+        entry.art_background = extra.value(QLatin1String("background")).toString().trimmed();
+}
+
+void apply_launcher_art_overrides(
+    GogEntry& entry,
+    const QJsonObject& overrides,
+    const QString& app_name,
+    const QString& root)
+{
+    if (app_name.isEmpty() || overrides.isEmpty())
+        return;
+    const QJsonObject override = overrides.value(app_name).toObject();
+    if (override.isEmpty())
+        return;
+
+    // Dark1HGL shows overrides?.art_cover || art_cover. Keep the library art when
+    // the override points at a local file that is no longer there.
+    const QString cover = override.value(QLatin1String("art_cover")).toString().trimmed();
+    if (launcher_art_source_usable(cover, entry.install_dir, root))
+        entry.art_cover = cover;
+    const QString square = override.value(QLatin1String("art_square")).toString().trimmed();
+    if (launcher_art_source_usable(square, entry.install_dir, root))
+        entry.art_square = square;
 }
 
 QJsonArray read_sideload_games(const QString& library_path)
@@ -1242,6 +1413,8 @@ void absorb_sideload_metadata(GogEntry& into, const GogEntry& from)
         into.art_background = from.art_background;
     if (into.config_root.isEmpty() && !from.config_root.isEmpty())
         into.config_root = from.config_root;
+    if (into.launcher_app_name.isEmpty() && !from.launcher_app_name.isEmpty())
+        into.launcher_app_name = from.launcher_app_name;
     append_unique_list(into.genres, from.genres);
     append_unique_list(into.screenshots, from.screenshots);
 }
@@ -1310,6 +1483,11 @@ void append_heroic_entries(
         const QJsonArray sideloads = read_sideload_games(sideload_path);
         if (installed.isEmpty() && sideloads.isEmpty())
             continue;
+
+        const QJsonObject game_overrides = load_launcher_game_overrides(root);
+        const QHash<QString, QJsonObject> gog_library = installed.isEmpty()
+            ? QHash<QString, QJsonObject> {}
+            : load_launcher_gog_library(root);
 
         QString launch_prefix = launch_prefix_for_root(launchers, root, dark1hgl_root_has_games, log_tag);
         if (launch_prefix.isEmpty()) {
@@ -1394,13 +1572,21 @@ void append_heroic_entries(
 
             // Workdir is for starting Dark1HGL itself, not the Windows/Proton
             // game tree — Proton prefixes stay inside Dark1HGL/gogdl.
-            entries.emplace_back(
+            GogEntry entry {
                 std::move(id),
                 std::move(name),
                 std::move(exe),
                 build_heroic_launch_cmd(launch_prefix, root, app_name),
                 paths::homePath(),
-                std::move(install_path));
+                std::move(install_path),
+            };
+            entry.config_root = root;
+            entry.launcher_app_name = app_name;
+            const auto library_it = gog_library.constFind(app_name);
+            if (library_it != gog_library.cend())
+                fill_launcher_art_from_gameinfo(entry, library_it.value());
+            apply_launcher_art_overrides(entry, game_overrides, app_name, root);
+            entries.emplace_back(std::move(entry));
             added_from_root++;
         }
 
@@ -1497,8 +1683,10 @@ void append_heroic_entries(
                 std::move(install_dir),
             };
             entry.sideload = true;
+            entry.launcher_app_name = app_name;
             fill_entry_metadata_from_gameinfo(entry, obj, root);
             enrich_entry_from_wiki_cache(entry, wiki_cache);
+            apply_launcher_art_overrides(entry, game_overrides, app_name, root);
             entries.emplace_back(std::move(entry));
             added_sideloads++;
         }
@@ -1640,6 +1828,19 @@ void drop_sideloads_already_listed(
         const QString key = canonical_dir_key(entry.install_dir);
         if (!key.isEmpty())
             kept.push_back({ key, entry.id, entry.exe, entry.install_dir });
+    }
+
+    // Keep launcher art from the dropped sideload when the GOG entry has none.
+    for (const GogEntry& entry : entries) {
+        if (!entry.sideload)
+            continue;
+        for (GogEntry& gog : entries) {
+            if (gog.sideload || gog.install_dir.isEmpty())
+                continue;
+            if (!sideload_matches_gog_dir(entry, canonical_dir_key(gog.install_dir)))
+                continue;
+            absorb_sideload_metadata(gog, entry);
+        }
     }
 
     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const GogEntry& entry) {
@@ -1785,16 +1986,22 @@ void dedupe_entries_by_gog_id(std::vector<GogEntry>& entries)
 
         // Replace missing/broken with a usable sibling.
         if (entry_ok && !existing_ok) {
+            absorb_sideload_metadata(entry, existing);
             existing = std::move(entry);
             continue;
         }
-        if (!entry_ok)
+        if (!entry_ok) {
+            absorb_sideload_metadata(existing, entry);
             continue;
+        }
 
         // Both usable: keep native Linux start.sh over Heroic/Proton.
-        if (!entry_heroic && existing_heroic)
+        if (!entry_heroic && existing_heroic) {
+            absorb_sideload_metadata(entry, existing);
             existing = std::move(entry);
-        // else keep existing (native already, or both Heroic)
+        } else {
+            absorb_sideload_metadata(existing, entry);
+        }
     }
 
     entries = std::move(out);
@@ -2007,7 +2214,7 @@ HashMap<QString, model::Game*> register_game_entries(
             .setLaunchCmd(gogentry.launch_cmd)
             .setLaunchWorkdir(gogentry.workdir);
 
-        if (gogentry.sideload)
+        if (gogentry.sideload || !gogentry.config_root.isEmpty())
             apply_launcher_metadata_to_game(*game_ptr, gogentry);
 
         if (looks_numeric_gog_id(gogentry.id))

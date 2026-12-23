@@ -54,7 +54,7 @@
 #include <unordered_set>
 
 namespace {
-constexpr int CACHE_SCHEMA_VERSION = 17;
+constexpr int CACHE_SCHEMA_VERSION = 18;
 
 QJsonArray string_list_to_json(const QStringList& values)
 {
@@ -166,6 +166,59 @@ void add_expected_file_fingerprint(QJsonArray& out, const QString& path)
     item[QStringLiteral("path")] = fi.absoluteFilePath();
     item[QStringLiteral("exists")] = false;
     out.append(item);
+}
+
+void add_dir_fingerprint(QJsonArray& out, const QString& path)
+{
+    const QFileInfo fi(path);
+    QJsonObject item;
+    item[QStringLiteral("path")] = fi.absoluteFilePath();
+    item[QStringLiteral("dir")] = true;
+    item[QStringLiteral("exists")] = fi.exists() && fi.isDir();
+    if (fi.exists() && fi.isDir())
+        item[QStringLiteral("mtime")] = QString::number(fi.lastModified().toMSecsSinceEpoch());
+    out.append(item);
+}
+
+QString launcher_local_art_path(QString art_path, const QString& location)
+{
+    art_path = art_path.trimmed();
+    if (art_path.isEmpty()
+        || art_path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+        || art_path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)
+        || art_path.startsWith(QLatin1String("//"))) {
+        return {};
+    }
+    QString local = art_path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)
+        ? QUrl(art_path).toLocalFile()
+        : art_path;
+    if (local.isEmpty() && art_path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)) {
+        local = art_path.mid(5);
+        while (local.startsWith(QLatin1String("//")))
+            local.remove(0, 1);
+        local = QUrl::fromPercentEncoding(local.toUtf8());
+    }
+    local.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    if (!local.isEmpty() && !QFileInfo(local).isAbsolute()) {
+        if (!location.isEmpty())
+            local = QDir(location).absoluteFilePath(local);
+        else
+            return {};
+    }
+    return QFileInfo(local).isAbsolute() ? QFileInfo(local).absoluteFilePath() : QString();
+}
+
+void add_launcher_cached_image_fingerprint(QJsonArray& out, const QString& url, const QStringList& cache_dirs)
+{
+    const QString trimmed = url.trimmed();
+    if (!trimmed.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+        && !trimmed.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+        return;
+    }
+    const QString digest = QString::fromLatin1(
+        QCryptographicHash::hash(trimmed.toUtf8(), QCryptographicHash::Sha256).toHex());
+    for (const QString& dir : cache_dirs)
+        add_expected_file_fingerprint(out, dir + QChar('/') + digest);
 }
 
 void add_metadata_fingerprints(QJsonArray& out, const QString& dir_path)
@@ -352,7 +405,60 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
         const QString installed_path = cleaned + QStringLiteral("/gog_store/installed.json");
         add_file_fingerprint(out, installed_path);
         add_file_fingerprint(out, cleaned + QStringLiteral("/gog_store/config.json"));
+        add_file_fingerprint(out, cleaned + QStringLiteral("/store/game-overrides.json"));
+        add_file_fingerprint(out, cleaned + QStringLiteral("/store_cache/gog_library.json"));
         collect_heroic_installed_state(installed_path, install_dirs, tracked_install_files);
+
+        QStringList image_cache_dirs {
+            cleaned + QStringLiteral("/images-cache"),
+            QFileInfo(cleaned).absolutePath() + QStringLiteral("/heroic/images-cache"),
+        };
+        image_cache_dirs.removeDuplicates();
+        for (const QString& cache_dir : image_cache_dirs)
+            add_dir_fingerprint(out, cache_dir);
+
+        QFile overrides_file(cleaned + QStringLiteral("/store/game-overrides.json"));
+        if (overrides_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QJsonDocument overrides_doc = QJsonDocument::fromJson(overrides_file.readAll());
+            QJsonObject overrides = overrides_doc.object().value(QStringLiteral("overrides")).toObject();
+            if (overrides.isEmpty())
+                overrides = overrides_doc.object();
+            for (auto it = overrides.begin(); it != overrides.end(); ++it) {
+                const QJsonObject item = it.value().toObject();
+                const QStringList art_paths {
+                    item.value(QStringLiteral("art_cover")).toString().trimmed(),
+                    item.value(QStringLiteral("art_square")).toString().trimmed(),
+                };
+                for (const QString& art_path : art_paths) {
+                    const QString local = launcher_local_art_path(art_path, QString());
+                    if (!local.isEmpty())
+                        add_expected_file_fingerprint(out, local);
+                    add_launcher_cached_image_fingerprint(out, art_path, image_cache_dirs);
+                }
+            }
+        }
+
+        QFile gog_library_file(cleaned + QStringLiteral("/store_cache/gog_library.json"));
+        if (gog_library_file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const QJsonDocument library_doc = QJsonDocument::fromJson(gog_library_file.readAll());
+            QJsonArray library_games;
+            if (library_doc.isObject())
+                library_games = library_doc.object().value(QStringLiteral("games")).toArray();
+            else if (library_doc.isArray())
+                library_games = library_doc.array();
+            for (const QJsonValue& val : library_games) {
+                const QJsonObject item = val.toObject();
+                const QStringList art_paths {
+                    item.value(QStringLiteral("art_cover")).toString().trimmed(),
+                    item.value(QStringLiteral("art_square")).toString().trimmed(),
+                    item.value(QStringLiteral("art_logo")).toString().trimmed(),
+                    item.value(QStringLiteral("art_icon")).toString().trimmed(),
+                    item.value(QStringLiteral("art_background")).toString().trimmed(),
+                };
+                for (const QString& art_path : art_paths)
+                    add_launcher_cached_image_fingerprint(out, art_path, image_cache_dirs);
+            }
+        }
 
         const QString sideload_path = cleaned + QStringLiteral("/sideload_apps/library.json");
         add_file_fingerprint(out, sideload_path);
@@ -409,23 +515,10 @@ void add_heroic_fingerprints(QJsonArray& out, const providers::Provider* const g
                     item.value(QStringLiteral("art_square")).toString().trimmed(),
                 };
                 for (const QString& art_path : art_paths) {
-                    if (art_path.isEmpty()
-                        || art_path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
-                        || art_path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
-                        continue;
-                    }
-                    QString local = art_path.startsWith(QLatin1String("file:"), Qt::CaseInsensitive)
-                        ? QUrl(art_path).toLocalFile()
-                        : art_path;
-                    local.replace(QLatin1Char('\\'), QLatin1Char('/'));
-                    if (!local.isEmpty() && !QFileInfo(local).isAbsolute()) {
-                        if (!location.isEmpty())
-                            local = QDir(location).absoluteFilePath(local);
-                        else
-                            continue;
-                    }
-                    if (QFileInfo(local).isAbsolute())
-                        add_expected_file_fingerprint(out, QFileInfo(local).absoluteFilePath());
+                    const QString local = launcher_local_art_path(art_path, location);
+                    if (!local.isEmpty())
+                        add_expected_file_fingerprint(out, local);
+                    add_launcher_cached_image_fingerprint(out, art_path, image_cache_dirs);
                 }
             }
         }

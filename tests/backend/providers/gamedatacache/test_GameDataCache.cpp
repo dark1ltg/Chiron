@@ -17,6 +17,8 @@
 
 #include <QtTest/QtTest>
 
+#include <QUrl>
+
 #include "Paths.h"
 #include "model/gaming/Assets.h"
 #include "model/gaming/Collection.h"
@@ -52,6 +54,8 @@ private slots:
     void gog_tilde_directory_expansion();
     void heroic_gog_uri_favorites_migration_and_native_dedupe();
     void heroic_cache_fingerprint_tracks_mount_and_path_helper();
+    void heroic_launcher_art_uses_overrides_and_image_cache();
+    void heroic_art_fingerprint_tracks_overrides_and_cache();
     void metafiles_steam_bin_and_lutris_cache_invalidation();
 #endif
     void steam_manifest_parsing_and_stateflags();
@@ -536,6 +540,217 @@ void test_GameDataCache::heroic_gog_uri_favorites_migration_and_native_dedupe()
     QCOMPARE(games.size(), static_cast<size_t>(2));
     qDeleteAll(games);
     qDeleteAll(collections);
+}
+
+void write_bytes(const QString& path, const QByteArray& bytes)
+{
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(bytes), bytes.size());
+}
+
+QString file_uri(const QString& path)
+{
+    return QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath()).toString();
+}
+
+void test_GameDataCache::heroic_launcher_art_uses_overrides_and_image_cache()
+{
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    const QString fake_home = QDir(sandbox.path()).filePath(QStringLiteral("home"));
+    QVERIFY(QDir().mkpath(fake_home));
+    ScopedEnvVar env_home("HOME", fake_home);
+    ScopedEnvVar env_pegasus_home("PEGASUS_HOME", fake_home);
+
+    const QString config_root = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    const QString dark_root = config_root + QStringLiteral("/Dark1HGL");
+    const QString heroic_cache = config_root + QStringLiteral("/heroic/images-cache");
+    QVERIFY(QDir().mkpath(dark_root + QStringLiteral("/sideload_apps")));
+    QVERIFY(QDir().mkpath(dark_root + QStringLiteral("/gog_store")));
+    QVERIFY(QDir().mkpath(dark_root + QStringLiteral("/store")));
+    QVERIFY(QDir().mkpath(dark_root + QStringLiteral("/store_cache")));
+    QVERIFY(QDir().mkpath(heroic_cache));
+
+    const QString sideload_dir = QDir(sandbox.path()).filePath(QStringLiteral("SideloadGame"));
+    QVERIFY(QDir().mkpath(sideload_dir));
+    const QString sideload_exe = QDir(sideload_dir).filePath(QStringLiteral("game.exe"));
+    write_bytes(sideload_exe, QByteArray("MZ"));
+
+    const QString cached_sideload_dir = QDir(sandbox.path()).filePath(QStringLiteral("CachedSideloadGame"));
+    QVERIFY(QDir().mkpath(cached_sideload_dir));
+    const QString cached_sideload_exe = QDir(cached_sideload_dir).filePath(QStringLiteral("cached.exe"));
+    write_bytes(cached_sideload_exe, QByteArray("MZ"));
+
+    const QString gog_dir = QDir(sandbox.path()).filePath(QStringLiteral("GogGame"));
+    QVERIFY(QDir().mkpath(gog_dir));
+    const QString gog_exe = QDir(gog_dir).filePath(QStringLiteral("gog.exe"));
+    write_bytes(gog_exe, QByteArray("MZ"));
+
+    const QString sideload_url = QStringLiteral("https://cdn.example.test/sideload-cover.jpg");
+    const QString gog_url = QStringLiteral("https://cdn.example.test/gog-cover.jpg");
+    const QString sideload_cached = dark_root + QStringLiteral("/images-cache/")
+        + QStringLiteral("07a26fc9b7014001ff9b03c332c3ab0fb28d4c36046a7a2f09ab51d844002d0f");
+    const QString gog_cached = heroic_cache + QChar('/')
+        + QStringLiteral("ae86c5ca1fb3a2c0d3ea7524b51a0c958d03398db7b410063154cce721a659ab");
+    write_bytes(sideload_cached, QByteArray("sideload-cover"));
+    write_bytes(gog_cached, QByteArray("gog-cover"));
+
+    const QString override_cover = QDir(sandbox.path()).filePath(QStringLiteral("override-cover.png"));
+    write_bytes(override_cover, QByteArray("override-cover"));
+
+    {
+        QFile library(dark_root + QStringLiteral("/sideload_apps/library.json"));
+        QVERIFY(library.open(QIODevice::WriteOnly | QIODevice::Text));
+        library.write(QStringLiteral(R"({
+            "games": [
+                {
+                    "runner": "sideload",
+                    "app_name": "sideload-art",
+                    "title": "Sideload Art",
+                    "is_installed": true,
+                    "art_cover": "%1",
+                    "install": { "executable": "%2", "platform": "windows" },
+                    "folder_name": "%3"
+                },
+                {
+                    "runner": "sideload",
+                    "app_name": "sideload-cached",
+                    "title": "Sideload Cached",
+                    "is_installed": true,
+                    "art_cover": "%1",
+                    "install": { "executable": "%4", "platform": "windows" },
+                    "folder_name": "%5"
+                }
+            ]
+        })").arg(sideload_url, sideload_exe, sideload_dir, cached_sideload_exe, cached_sideload_dir).toUtf8());
+    }
+    {
+        QFile installed(dark_root + QStringLiteral("/gog_store/installed.json"));
+        QVERIFY(installed.open(QIODevice::WriteOnly | QIODevice::Text));
+        installed.write(QStringLiteral(R"({
+            "installed": [
+                {
+                    "appName": "424242",
+                    "install_path": "%1",
+                    "executable": "gog.exe",
+                    "platform": "windows",
+                    "is_dlc": false
+                }
+            ]
+        })").arg(gog_dir).toUtf8());
+    }
+    {
+        QFile library(dark_root + QStringLiteral("/store_cache/gog_library.json"));
+        QVERIFY(library.open(QIODevice::WriteOnly | QIODevice::Text));
+        library.write(QStringLiteral(R"({
+            "games": [
+                {
+                    "app_name": "424242",
+                    "title": "GOG Art",
+                    "art_cover": "%1",
+                    "art_square": "%1"
+                }
+            ]
+        })").arg(gog_url).toUtf8());
+    }
+    {
+        QFile overrides(dark_root + QStringLiteral("/store/game-overrides.json"));
+        QVERIFY(overrides.open(QIODevice::WriteOnly | QIODevice::Text));
+        overrides.write(QStringLiteral(R"({
+            "overrides": {
+                "sideload-art": {
+                    "art_cover": "%1"
+                }
+            }
+        })").arg(override_cover).toUtf8());
+    }
+
+    providers::SearchContext sctx(QStringList {});
+    model::Collection& coll = *sctx.get_or_create_collection(QStringLiteral("GOG"));
+    HashMap<QString, std::vector<QString>> opts;
+    const providers::gog::Gamelist gamelist(QStringLiteral("GOG"));
+    const HashMap<QString, model::Game*> found = gamelist.find(opts, coll, sctx);
+
+    model::Game* sideload = sctx.game_by_uri(QStringLiteral("gog:sideload-sideload-art"));
+    QVERIFY(sideload != nullptr);
+    QCOMPARE(sideload->assets().boxFront(), file_uri(override_cover));
+
+    model::Game* cached_sideload = sctx.game_by_uri(QStringLiteral("gog:sideload-sideload-cached"));
+    QVERIFY(cached_sideload != nullptr);
+    QCOMPARE(cached_sideload->assets().boxFront(), file_uri(sideload_cached));
+
+    const auto gog_it = found.find(QStringLiteral("424242"));
+    QVERIFY(gog_it != found.cend());
+    QCOMPARE(gog_it->second->assets().boxFront(), file_uri(gog_cached));
+
+    const auto [collections, games] = sctx.finalize(this->thread());
+    qDeleteAll(games);
+    qDeleteAll(collections);
+}
+
+void test_GameDataCache::heroic_art_fingerprint_tracks_overrides_and_cache()
+{
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    const QString fake_home = QDir(sandbox.path()).filePath(QStringLiteral("home"));
+    QVERIFY(QDir().mkpath(fake_home));
+    ScopedEnvVar env_home("HOME", fake_home);
+    ScopedEnvVar env_pegasus_home("PEGASUS_HOME", fake_home);
+
+    const QString dark_root = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/Dark1HGL");
+    QVERIFY(QDir().mkpath(dark_root + QStringLiteral("/sideload_apps")));
+    QVERIFY(QDir().mkpath(dark_root + QStringLiteral("/store")));
+
+    const QString game_dir = QDir(sandbox.path()).filePath(QStringLiteral("FingerprintGame"));
+    QVERIFY(QDir().mkpath(game_dir));
+    const QString exe = QDir(game_dir).filePath(QStringLiteral("game.exe"));
+    write_bytes(exe, QByteArray("MZ"));
+
+    {
+        QFile library(dark_root + QStringLiteral("/sideload_apps/library.json"));
+        QVERIFY(library.open(QIODevice::WriteOnly | QIODevice::Text));
+        library.write(QStringLiteral(R"({
+            "games": [
+                {
+                    "runner": "sideload",
+                    "app_name": "fingerprint-art",
+                    "title": "Fingerprint Art",
+                    "is_installed": true,
+                    "art_cover": "https://cdn.example.test/sideload-cover.jpg",
+                    "install": { "executable": "%1", "platform": "windows" },
+                    "folder_name": "%2"
+                }
+            ]
+        })").arg(exe, game_dir).toUtf8());
+    }
+
+    providers::gog::GogProvider gog_provider;
+    const std::vector<providers::Provider*> provider_list { &gog_provider };
+    providers::SearchContext sctx(QStringList {});
+    const QString before = GameDataCache::buildFingerprint(sctx, provider_list);
+
+    {
+        QFile overrides(dark_root + QStringLiteral("/store/game-overrides.json"));
+        QVERIFY(overrides.open(QIODevice::WriteOnly | QIODevice::Text));
+        overrides.write(R"({
+            "overrides": {
+                "fingerprint-art": {
+                    "art_cover": "https://cdn.example.test/override-cover.jpg"
+                }
+            }
+        })");
+    }
+    const QString after_override = GameDataCache::buildFingerprint(sctx, provider_list);
+    QVERIFY(before != after_override);
+
+    const QString cached = dark_root + QStringLiteral("/images-cache/")
+        + QStringLiteral("4ed92eb43e265483260400cfbb06a1b250f88ab86ca0f06c19536768451ff93f");
+    write_bytes(cached, QByteArray("override-cached"));
+    const QString after_cache = GameDataCache::buildFingerprint(sctx, provider_list);
+    QVERIFY(after_override != after_cache);
 }
 
 void test_GameDataCache::heroic_cache_fingerprint_tracks_mount_and_path_helper()
