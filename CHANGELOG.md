@@ -4,6 +4,17 @@ All notable changes to **Chiron** are documented here.
 
 ## [Unreleased]
 
+## [0.2.18] — 2026-12-23
+
+Heroic and Dark1HGL covers now match the artwork those launchers already show.
+
+### Fixed
+
+- Cover art edited in Heroic or Dark1HGL is used instead of the unedited library cover.
+- Installed GOG games from Heroic or Dark1HGL take their covers from that launcher’s library, including the launcher’s local image cache.
+- A remote cover that the launcher already downloaded is loaded from that cache, including the shared Heroic `images-cache` folder.
+- The library cache schema was raised so an older listing without that artwork is rebuilt on the next start.
+
 ## [0.2.17] — 2026-12-15
 
 Hand-imported Heroic and Dark1HGL games bring their launcher metadata into Chiron.

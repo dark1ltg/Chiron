@@ -19,7 +19,7 @@ Open the main menu — the version is shown in the bottom-left corner. Also say 
 
 Useful build identifiers:
 
-- AppImage file name (for example `Chiron-0.2.17-x86_64.AppImage`)
+- AppImage file name (for example `Chiron-0.2.18-x86_64.AppImage`)
 - Or a source build: git commit / `git describe`
 
 ### Chiron log

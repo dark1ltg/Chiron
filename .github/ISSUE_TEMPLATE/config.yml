@@ -1,7 +1,7 @@
 contact_links:
   - name: 📦 Latest AppImage / source release
     url: https://github.com/dark1ltg/Chiron/releases/latest
-    about: Download Chiron 0.2.17 (Linux x86_64 AppImage and full source archive).
+    about: Download Chiron 0.2.18 (Linux x86_64 AppImage and full source archive).
   - name: 📝 Changelog
     url: https://github.com/dark1ltg/Chiron/blob/main/CHANGELOG.md
     about: See what changed in recent Chiron releases.
